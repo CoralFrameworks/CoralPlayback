@@ -19,6 +19,8 @@
 
 #include <coral/source/BaseMediaSource.h>
 #include <coral/source/ProgressiveMediaExtractor.h>
+#include <coral/drm/DrmSession.h>
+#include <coral/drm/DrmSession.h>
 #include <coral/source/ProgressiveMediaPeriod.h>
 
 #include <cstdint>
@@ -41,8 +43,8 @@ namespace coral {
  * only owns the media item, the factories of the data source and of the extractor, and the timeline
  * that reflects the state of the period.
  */
-class ProgressiveMediaSource final : public BaseMediaSource,
-                                     public ProgressiveMediaPeriod::Listener {
+class ProgressiveMediaSource : public BaseMediaSource,
+                               public ProgressiveMediaPeriod::Listener {
 private:
   /**
    * Creates the extractor of a period.
@@ -57,6 +59,7 @@ private:
   std::string inputUrl;
   ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory;
   ExtractorFactory extractorFactory;
+  std::shared_ptr<DrmSessionManager> drmSessionManager;
   std::shared_ptr<LoadErrorHandlingPolicy> loadErrorHandlingPolicy;
 
   /**
@@ -89,7 +92,9 @@ public:
    */
   explicit ProgressiveMediaSource(const std::shared_ptr<MediaItem>& mediaItem,
       ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory = nullptr,
-      ExtractorFactory extractorFactory = nullptr) noexcept;
+      ExtractorFactory extractorFactory = nullptr,
+      std::string inputUrlOverride = {},
+      std::shared_ptr<DrmSessionManager> drmSessionManager = nullptr) noexcept;
 
   ~ProgressiveMediaSource() override = default;
 

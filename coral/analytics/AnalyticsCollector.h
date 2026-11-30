@@ -116,6 +116,13 @@ public:
       const MediaLoadData& mediaLoadData) override;
   void onUpstreamDiscarded(int windowIndex, const MediaPeriodId& mediaPeriodId,
       const MediaLoadData& mediaLoadData) override;
+  void onEmsg(int windowIndex, const std::optional<MediaPeriodId>& mediaPeriodId,
+      const EmsgEvent& event) override;
+
+  /** Sets the callback that forwards EMSG events to the player's own listeners. */
+  void setEmsgCallback(std::function<void(const EmsgEvent&)> callback) {
+    emsgCallback = std::move(callback);
+  }
 
 private:
   /** Builds the event time of an event, overriding the window and the period when they are known. */
@@ -127,6 +134,7 @@ private:
 
   mutable Mutex listenersLock;
   std::vector<std::shared_ptr<AnalyticsListener>> listeners; //!< Guarded by `listenersLock`.
+  std::function<void(const EmsgEvent&)> emsgCallback;
 
   mutable Mutex stateLock;
   std::shared_ptr<Timeline> timeline; //!< Guarded by `stateLock`.

@@ -45,6 +45,8 @@ add_executable(${TARGET}
     test_main.cpp
     test_AnalyticsCollector.cpp
     test_AudioPlayback.cpp
+    test_Chunk.cpp
+    test_DrmKeySystem.cpp
     test_AvLivePlayer.cpp
     test_ChapterThumbnailProvider.cpp
     test_DefaultLoadControl.cpp
@@ -61,8 +63,14 @@ add_executable(${TARGET}
     test_ThumbnailProvider.cpp
     test_ProgressiveMediaSource.cpp
     test_SilenceMediaSource.cpp
+    test_StreamingUrl.cpp
+    test_Xml.cpp
     test_SubtitleTracks.cpp
     test_SubtitleOverlayNode.cpp
+    test_DashLiveRefresh.cpp
+    test_DashManifestLoader.cpp
+    test_DashPeriodAppend.cpp
+    test_MultiPeriodTimeline.cpp
     test_UpstreamAndSelection.cpp
     test_VideoEffectGraph.cpp
     test_VideoFrameConverter.cpp
@@ -79,12 +87,26 @@ target_include_directories(${TARGET} PRIVATE
     ${CORAL_SUBTITLE_SRC_DIR}
 )
 target_link_libraries(${TARGET} PRIVATE playback extractor muxer gtest)
+if (TARGET media-source-hls)
+  target_sources(${TARGET} PRIVATE test_HlsPlaylist.cpp test_HlsChunkCore.cpp)
+  target_link_libraries(${TARGET} PRIVATE media-source-hls)
+  target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/source/hls)
+endif ()
+if (TARGET media-source-dash)
+  target_sources(${TARGET} PRIVATE test_DashManifest.cpp test_DashChunkSource.cpp)
+  target_link_libraries(${TARGET} PRIVATE media-source-dash)
+endif ()
+if (TARGET media-source-smoothstreaming)
+  target_sources(${TARGET} PRIVATE test_SmoothStreamingManifest.cpp test_SsChunkCore.cpp)
+  target_link_libraries(${TARGET} PRIVATE media-source-smoothstreaming)
+  target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/source/smoothstreaming)
+endif ()
 target_compile_definitions(${TARGET} PRIVATE CORAL_ASSETS_DIR="${CORAL_TEST_DATA_DIR}")
 target_compile_definitions(${TARGET} PRIVATE CORAL_GRAPHICS_RESOURCE_DIR="${CORAL_GRAPHICS_RESOURCE_DIR}")
 
 if (WIN32 AND NOT ANDROID)
   target_sources(${TARGET} PRIVATE test_WindowsOutputBinding.cpp test_LivePlayerEffect.cpp)
-  target_link_libraries(${TARGET} PRIVATE effect_win d3d11 dxgi mfplat mfreadwrite mfuuid ole32)
+  target_link_libraries(${TARGET} PRIVATE effect_win d3d11 dxgi mfplat mfreadwrite mfuuid ole32 winhttp propsys)
 endif ()
 
 if (APPLE)

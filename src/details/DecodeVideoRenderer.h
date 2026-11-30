@@ -365,6 +365,7 @@ private:
 
   std::shared_ptr<AVPacketBuffer> flagsOnlyBuffer;
   std::shared_ptr<MediaFormat> mInputFormat;
+  std::shared_ptr<DrmSession> mDrmSession;
   std::shared_ptr<MediaFormat> mOutputFormat;
   //!< video decoder
   std::unique_ptr<VideoDecoder> mVideoDecoder;

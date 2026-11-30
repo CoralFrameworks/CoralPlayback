@@ -14,12 +14,25 @@
  * limitations under the License.
  */
 
+#include <media/CryptoDecryptor.h>
+
 #include <coral/selection/AdaptiveTrackSelection.h>
 #include <coral/selection/DefaultTrackSelector.h>
 #include <coral/selection/SelectionCapabilities.h>
 #include <coral/selection/SelectionOverride.h>
 #include <coral/selection/TrackGroup.h>
 #include <coral/selection/TrackSelectorResult.h>
+#if defined(_WIN32)
+#include <coral/drm/win/WindowsContentDecryptionModule.h>
+#include <coral/drm/win/WinHttpDrmLicenseCallback.h>
+#include <coral/drm/win/WindowsCdmProxy.h>
+#include <mfidl.h>
+#include <wrl/client.h>
+#ifdef small
+#undef small
+#endif
+#endif
+#include <coral/drm/ClearKeyDrmSession.h>
 #include <coral/source/SampleQueue.h>
 #include <coral/upstream/BandwidthMeter.h>
 #include <coral/upstream/DefaultAllocator.h>
@@ -34,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <set>
 #include <string>
@@ -614,6 +628,122 @@ public:
   int64_t endTimeUs = Definitions::kTimeUnset;
 };
 
+class FakeDrmSession final : public DrmSession {
+public:
+  explicit FakeDrmSession(std::shared_ptr<CryptoInfo> crypto)
+      : cryptoInfo(std::move(crypto)) {}
+
+  [[nodiscard]] State getState() const override { return state; }
+  [[nodiscard]] std::shared_ptr<CryptoInfo> getCryptoInfo() const override { return cryptoInfo; }
+  [[nodiscard]] std::string getError() const override { return "fake drm error"; }
+  [[nodiscard]] bool playClearSamplesWithoutKeys() const override { return allowClear; }
+  bool renewLicense() override {
+    if (!canRenew) {
+      return false;
+    }
+    state = State::kLoaded;
+    return true;
+  }
+
+  State state = State::kLoading;
+  bool allowClear = false;
+  bool canRenew = false;
+  std::shared_ptr<CryptoInfo> cryptoInfo;
+};
+
+class FakeDrmReference final : public DrmSessionReference {
+public:
+  void release() override { ++releaseCount; }
+  int releaseCount = 0;
+};
+
+class FakeDrmSessionManager final : public DrmSessionManager {
+public:
+  explicit FakeDrmSessionManager(std::shared_ptr<FakeDrmSession> session)
+      : session(std::move(session)) {}
+
+  std::shared_ptr<DrmSession> acquireSession(const DrmInitData& initData) override {
+    static_cast<void>(initData);
+    ++acquireCount;
+    return session;
+  }
+
+  void releaseSession(const std::shared_ptr<DrmSession>& value) override {
+    static_cast<void>(value);
+    ++releaseCount;
+  }
+
+  std::shared_ptr<DrmSessionReference> preacquireSession(const DrmInitData& initData) override {
+    static_cast<void>(initData);
+    ++preacquireCount;
+    return reference;
+  }
+
+  std::shared_ptr<FakeDrmSession> session;
+  std::shared_ptr<FakeDrmReference> reference = std::make_shared<FakeDrmReference>();
+  int acquireCount = 0;
+  int preacquireCount = 0;
+  int releaseCount = 0;
+};
+#if defined(_WIN32)
+TEST(WindowsDrmTest, CreatesAPlayReadySessionManager) {
+  const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  auto manager = coral::WindowsDrmSessionManager::create(
+      "com.microsoft.playready", nullptr);
+  if (manager == nullptr) {
+    if (SUCCEEDED(initialized)) {
+      CoUninitialize();
+    }
+    GTEST_SKIP() << "the Windows CDM factory is unavailable";
+  }
+  EXPECT_NE(manager, nullptr);
+  if (SUCCEEDED(initialized)) {
+    CoUninitialize();
+  }
+}
+#endif
+#if defined(_WIN32)
+
+TEST(WindowsDrmTest, AcquiresAPlayReadyLicense) {
+  const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  auto callback = std::make_shared<coral::WinHttpDrmLicenseCallback>();
+  callback->setDefaultUrl(
+      "https://test.playready.microsoft.com/service/rightsmanager.asmx?PlayRight=1&kid=9eb4050d-e44b-4802-932e-27d75083e266&UseSimpleNonPersistentLicense=1");
+  auto manager = coral::WindowsDrmSessionManager::create(
+      "com.microsoft.playready", callback);
+  if (manager == nullptr) {
+    if (SUCCEEDED(initialized)) {
+      CoUninitialize();
+    }
+    GTEST_SKIP() << "the Windows CDM factory is unavailable";
+  }
+  const std::string hex = "000001e470737368000000009a04f07998404286ab92e65be0885f95000001c4c401000001000100ba013c00570052004d00480045004100440045005200200078006d006c006e0073003d00220068007400740070003a002f002f0073006300680065006d00610073002e006d006900630072006f0073006f00660074002e0063006f006d002f00440052004d002f0032003000300037002f00300033002f0050006c00610079005200650061006400790048006500610064006500720022002000760065007200730069006f006e003d00220034002e0030002e0030002e00300022003e003c0044004100540041003e003c00500052004f00540045004300540049004e0046004f003e003c004b00450059004c0045004e003e00310036003c002f004b00450059004c0045004e003e003c0041004c004700490044003e004100450053004300540052003c002f0041004c004700490044003e003c002f00500052004f00540045004300540049004e0046004f003e003c004b00490044003e0044005100570030006e006b0076006b0041006b00690054004c0069006600580055004900500069005a0067003d003d003c002f004b00490044003e003c002f0044004100540041003e003c002f00570052004d004800450041004400450052003e00";
+  std::vector<uint8_t> pssh;
+  for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+    pssh.push_back(static_cast<uint8_t>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+  }
+  coral::DrmInitData initData;
+  coral::DrmSchemeInitData scheme;
+  scheme.type = "urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95";
+  scheme.data = pssh;
+  initData.add(std::move(scheme));
+  const auto session = manager->acquireSession(initData);
+  ASSERT_NE(session, nullptr);
+  EXPECT_EQ(session->getState(), coral::DrmSession::State::kLoaded);
+  EXPECT_TRUE(session->renewLicense());
+  EXPECT_EQ(session->getState(), coral::DrmSession::State::kLoaded);
+  auto config = std::dynamic_pointer_cast<coral::WindowsCryptoConfig>(session->getCryptoConfig());
+  ASSERT_NE(config, nullptr);
+  coral::WindowsCdmProxy proxy(config->module, config->trustedInput);
+  Microsoft::WRL::ComPtr<IUnknown> trustAuthority;
+  EXPECT_HRESULT_SUCCEEDED(proxy.GetInputTrustAuthority(0, 1, pssh.data(),
+      static_cast<uint32_t>(pssh.size()), __uuidof(IMFInputTrustAuthority),
+      reinterpret_cast<IUnknown**>(trustAuthority.GetAddressOf())));
+  if (SUCCEEDED(initialized)) {
+    CoUninitialize();
+  }
+}
+#endif
 TEST(SampleQueueTest, ReportsTheMediaItDiscardsFromTheBack) {
   auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
   auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
@@ -711,6 +841,215 @@ TEST(SampleQueueTest, NeverReportsAFormatReadWithoutAFormat) {
   EXPECT_NE(holder.format, nullptr) << "a format read must carry a format";
 }
 
+TEST(SampleQueueTest, WaitsForDrmKeysBeforeReadingEncryptedSamples) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  auto cryptoInfo = std::make_shared<CryptoInfo>();
+  auto session = std::make_shared<FakeDrmSession>(cryptoInfo);
+  auto manager = std::make_shared<FakeDrmSessionManager>(session);
+
+  DrmInitData initData;
+  DrmSchemeInitData scheme;
+  scheme.keyId = {0, 1, 2, 3};
+  initData.add(std::move(scheme));
+  queue->setDrmInitData(std::move(initData));
+  queue->setDrmSessionManager(manager);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame, cryptoInfo);
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  EXPECT_EQ(manager->acquireCount, 1);
+  EXPECT_EQ(manager->preacquireCount, 1);
+  EXPECT_EQ(holder.drmSession, session);
+
+  DrmInitData sameInitData;
+  DrmSchemeInitData sameScheme;
+  sameScheme.keyId = {0, 1, 2, 3};
+  sameInitData.add(std::move(sameScheme));
+  queue->setDrmInitData(std::move(sameInitData));
+  EXPECT_EQ(manager->acquireCount, 1);
+
+  EXPECT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultNothingRead);
+  EXPECT_TRUE(buffer->isWaitingForKeys());
+
+  session->state = DrmSession::State::kLoaded;
+  EXPECT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultBufferRead);
+  EXPECT_FALSE(buffer->isWaitingForKeys());
+
+  session->state = DrmSession::State::kError;
+  EXPECT_THROW(queue->maybeThrowError(), std::runtime_error);
+  session->canRenew = true;
+  EXPECT_NO_THROW(queue->maybeThrowError());
+  EXPECT_EQ(session->getState(), DrmSession::State::kLoaded);
+
+  queue->release();
+  EXPECT_EQ(manager->releaseCount, 1);
+  EXPECT_EQ(manager->reference->releaseCount, 1);
+}
+TEST(SampleQueueTest, ReacquiresTheSessionWhenInitDataChanges) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  auto session = std::make_shared<FakeDrmSession>(std::make_shared<CryptoInfo>());
+  auto manager = std::make_shared<FakeDrmSessionManager>(session);
+
+  DrmInitData first;
+  DrmSchemeInitData firstScheme;
+  firstScheme.keyId = {0};
+  first.add(std::move(firstScheme));
+  queue->setDrmInitData(first);
+  queue->setDrmSessionManager(manager);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame);
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  EXPECT_EQ(manager->acquireCount, 1);
+
+  DrmInitData second;
+  DrmSchemeInitData secondScheme;
+  secondScheme.keyId = {1};
+  second.add(std::move(secondScheme));
+  queue->setDrmInitData(second);
+  EXPECT_EQ(manager->releaseCount, 0);
+
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  EXPECT_EQ(manager->acquireCount, 2);
+  EXPECT_EQ(manager->releaseCount, 1);
+  EXPECT_EQ(holder.drmSession, session);
+}
+TEST(SampleQueueTest, ReportsAnErrorWhenClearKeyHasNoKey) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  auto manager = std::make_shared<ClearKeyDrmSessionManager>(
+      std::map<std::string, std::vector<uint8_t>>{});
+  DrmInitData initData;
+  DrmSchemeInitData scheme;
+  scheme.keyId = {9};
+  initData.add(std::move(scheme));
+  queue->setDrmInitData(std::move(initData));
+  queue->setDrmSessionManager(manager);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame,
+      std::make_shared<CryptoInfo>());
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  EXPECT_THROW(queue->maybeThrowError(), std::runtime_error);
+}
+TEST(SampleQueueTest, ReusesTheClearKeySessionForTheSameKid) {
+  std::map<std::string, std::vector<uint8_t>> keys;
+  keys["00010203"] = std::vector<uint8_t>(16, 7);
+  auto manager = std::make_shared<ClearKeyDrmSessionManager>(std::move(keys));
+  DrmInitData initData;
+  DrmSchemeInitData scheme;
+  scheme.keyId = {0, 1, 2, 3};
+  initData.add(std::move(scheme));
+  const auto first = manager->acquireSession(initData);
+  const auto second = manager->acquireSession(initData);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first, second);
+  EXPECT_EQ(first->getState(), DrmSession::State::kLoaded);
+}
+TEST(SampleQueueTest, ResolvesASampleKeyFromItsKeyId) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  std::map<std::string, std::vector<uint8_t>> keys;
+  keys["00010203"] = std::vector<uint8_t>(16, 7);
+  auto manager = std::make_shared<ClearKeyDrmSessionManager>(std::move(keys));
+  queue->setDrmSessionManager(manager);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+
+  auto cryptoInfo = std::make_shared<CryptoInfo>();
+  cryptoInfo->setKeyId({0, 1, 2, 3});
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame, cryptoInfo);
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultBufferRead);
+  ASSERT_NE(buffer->cryptoInfo(), nullptr);
+  EXPECT_EQ(buffer->cryptoInfo()->keyData(), std::vector<uint8_t>(16, 7));
+}
+TEST(SampleQueueTest, ResolvesDifferentKeysForDifferentKeyIds) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  std::map<std::string, std::vector<uint8_t>> keys;
+  keys["00010203"] = std::vector<uint8_t>(16, 7);
+  keys["04050607"] = std::vector<uint8_t>(16, 9);
+  auto manager = std::make_shared<ClearKeyDrmSessionManager>(std::move(keys));
+  queue->setDrmSessionManager(manager);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+
+  auto firstCrypto = std::make_shared<CryptoInfo>();
+  firstCrypto->setKeyId({0, 1, 2, 3});
+  auto secondCrypto = std::make_shared<CryptoInfo>();
+  secondCrypto->setKeyId({4, 5, 6, 7});
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame, firstCrypto);
+  queue->appendSampleData(&sample, 1, 1000000, AVBufferFlags::kKeyFrame, secondCrypto);
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultBufferRead);
+  ASSERT_NE(buffer->cryptoInfo(), nullptr);
+  EXPECT_EQ(buffer->cryptoInfo()->keyData(), std::vector<uint8_t>(16, 7));
+
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultBufferRead);
+  ASSERT_NE(buffer->cryptoInfo(), nullptr);
+  EXPECT_EQ(buffer->cryptoInfo()->keyData(), std::vector<uint8_t>(16, 9));
+}
+
+TEST(SampleQueueTest, FallsBackToManifestKidWhenSampleKidIsZero) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  std::map<std::string, std::vector<uint8_t>> keys;
+  keys["00010203"] = std::vector<uint8_t>(16, 7);
+  auto manager = std::make_shared<ClearKeyDrmSessionManager>(std::move(keys));
+  queue->setDrmSessionManager(manager);
+
+  DrmInitData initData;
+  DrmSchemeInitData scheme;
+  scheme.keyId = {0, 1, 2, 3};
+  initData.add(std::move(scheme));
+  queue->setDrmInitData(std::move(initData));
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+
+  auto cryptoInfo = std::make_shared<CryptoInfo>();
+  cryptoInfo->setKeyId({0, 0, 0, 0});
+  const uint8_t sample = 0;
+  queue->appendSampleData(&sample, 1, 0, AVBufferFlags::kKeyFrame, cryptoInfo);
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+      Definitions::kResultFormatRead);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ false, false),
+      Definitions::kResultBufferRead);
+  ASSERT_NE(buffer->cryptoInfo(), nullptr);
+  EXPECT_EQ(buffer->cryptoInfo()->keyData(), std::vector<uint8_t>(16, 7));
+}
+
 TEST(DefaultTrackSelectorTest, SelectsTheHighestBitrateVideoTrackWithinTheConstraints) {
   std::vector<std::shared_ptr<MediaFormat>> formats{
     createVideoFormat(320, 180, 200000),
@@ -790,3 +1129,29 @@ TEST(DefaultTrackSelectorTest, SelectsTheAudioTrackThatScoresHighest) {
 
 } // namespace anonymous
 } // namespace coral
+
+TEST(AesPatternTest, SampleAesBlockPatternRoundTripsAndSupportsKeyRotation) {
+  std::vector<uint8_t> key1(16, 0x11);
+  std::vector<uint8_t> key2(16, 0x22);
+  std::vector<uint8_t> iv(16, 0x33);
+  std::vector<uint8_t> clear(320);
+  for (size_t i = 0; i < clear.size(); ++i) {
+    clear[i] = static_cast<uint8_t>(i * 7);
+  }
+
+  auto encrypted = clear;
+  coral::Aes128CbcDecryptor::cbcPatternEncrypt(
+      key1, iv, encrypted.data(), encrypted.size(), 1, 9);
+  auto decrypted = encrypted;
+  coral::Aes128CbcDecryptor::cbcPatternDecrypt(
+      key1, iv, decrypted.data(), decrypted.size(), 1, 9);
+  EXPECT_EQ(decrypted, clear);
+
+  auto rotated = clear;
+  coral::Aes128CbcDecryptor::cbcPatternEncrypt(
+      key2, iv, rotated.data(), rotated.size(), 1, 9);
+  auto rotatedDecrypted = rotated;
+  coral::Aes128CbcDecryptor::cbcPatternDecrypt(
+      key2, iv, rotatedDecrypted.data(), rotatedDecrypted.size(), 1, 9);
+  EXPECT_EQ(rotatedDecrypted, clear);
+}

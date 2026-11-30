@@ -65,6 +65,12 @@ public:
     lastEventTime = eventTime;
   }
 
+  void onEmsg(const EventTime& eventTime, const EmsgEvent& event) override {
+    ++emsgCount;
+    lastEventTime = eventTime;
+    lastEmsg = event;
+  }
+
   void onLoadStarted(const EventTime& eventTime, const MediaLoadData& mediaLoadData) override {
     ++loadStartedCount;
     lastEventTime = eventTime;
@@ -95,6 +101,8 @@ public:
   int isLoadingCount = 0;
   int mediaPeriodCreatedCount = 0;
   int mediaPeriodReleasedCount = 0;
+  int emsgCount = 0;
+  EmsgEvent lastEmsg;
   int loadStartedCount = 0;
   int loadCompletedCount = 0;
   int loadErrorCount = 0;
@@ -273,6 +281,24 @@ TEST(EventTimeTest, ReportsNoMediaItemWhenTheEventBelongsToNoWindow) {
   eventTime.windowIndex = 0;
   ASSERT_NE(eventTime.getMediaItem(), nullptr);
   EXPECT_EQ(eventTime.getMediaItem()->getUrl(), "memory://test.wav");
+}
+
+TEST(AnalyticsCollectorTest, FansOutEmsgEvents) {
+  auto collector = std::make_shared<AnalyticsCollector>();
+  auto listener = std::make_shared<RecordingAnalyticsListener>();
+  collector->addListener(listener);
+  int playerCallbackCount = 0;
+  collector->setEmsgCallback([&playerCallbackCount](const EmsgEvent&) {
+    ++playerCallbackCount;
+  });
+  EmsgEvent event;
+  event.id = 9;
+  event.schemeIdUri = "urn:test:emsg";
+  collector->onEmsg(0, MediaPeriodId(PeriodUid("period")), event);
+  EXPECT_EQ(listener->emsgCount, 1);
+  EXPECT_EQ(listener->lastEmsg.id, 9U);
+  EXPECT_EQ(listener->lastEmsg.schemeIdUri, "urn:test:emsg");
+  EXPECT_EQ(playerCallbackCount, 1);
 }
 
 } // namespace anonymous

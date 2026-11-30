@@ -16,13 +16,29 @@
 
 #include <coral/source/SampleQueue.h>
 
+#include <algorithm>
+
 #include <cassert>
 #include <mutex>
-#include <sstream>
+#include <sstream>`n#include <stdexcept>
 
 namespace coral {
+
 namespace {
 
+bool sameDrmInitData(const DrmInitData& first, const DrmInitData& second) {
+  if (first.size() != second.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < first.size(); ++i) {
+    const auto& left = first.get(i);
+    const auto& right = second.get(i);
+    if (left.type != right.type || left.keyId != right.keyId || left.data != right.data) {
+      return false;
+    }
+  }
+  return true;
+}
 bool sameFormatContent(const std::shared_ptr<MediaFormat>& first,
     const std::shared_ptr<MediaFormat>& second) {
   if (first == second) return true;
@@ -75,7 +91,16 @@ SampleQueue::~SampleQueue() {
 void SampleQueue::reset(bool resetUpstreamFormat) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   sampleDataQueue.reset();
+  for (auto& sample : metaInfoQueue) {
+    if (sample.drmSessionReference != nullptr) {
+      sample.drmSessionReference->release();
+    }
+  }
   metaInfoQueue.clear();
+  if (currentDrmSessionReference_ != nullptr) {
+    currentDrmSessionReference_->releaseIfIdle();
+    currentDrmSessionReference_.reset();
+  }
   length = 0;
   absoluteFirstIndex = 0;
   readPosition = 0;
@@ -115,7 +140,18 @@ void SampleQueue::discardUpstreamFrom(int64_t timeUs) {
   discardUpstreamSamples(discardFromIndex);
 }
 
-void SampleQueue::maybeThrowError() {}
+void SampleQueue::maybeThrowError() {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (currentDrmSession_ != nullptr &&
+      currentDrmSession_->getState() == DrmSession::State::kError) {
+    if (currentDrmSession_->renewLicense() &&
+        currentDrmSession_->getState() == DrmSession::State::kLoaded) {
+      cryptoInfo_ = currentDrmSession_->getCryptoInfo();
+      return;
+    }
+    throw std::runtime_error(currentDrmSession_->getError());
+  }
+}
 
 const std::shared_ptr<MediaFormat>& SampleQueue::getUpstreamFormat() const {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -153,9 +189,38 @@ int SampleQueue::readSample(FormatHolder& formatHolder,
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   auto result = readSampleMetadata(formatHolder, packetBuffer, formatRequired,
       loadingFinished, mExtrasHolder);
-  if (result == Definitions::kResultBufferRead &&
-      !packetBuffer->isEndOfStream() && !packetBuffer->flagsOnly()) {
-    sampleDataQueue.readToBuffer(packetBuffer, mExtrasHolder);
+  if (result == Definitions::kResultBufferRead) {
+    std::shared_ptr<CryptoInfo> activeCryptoInfo = mExtrasHolder.cryptoInfo;
+    if (activeCryptoInfo != nullptr && activeCryptoInfo->keyData().empty()) {
+      if (cryptoInfo_ != nullptr && !cryptoInfo_->keyData().empty()) {
+        activeCryptoInfo->setKey(cryptoInfo_->keyData());
+      } else if (drmSessionManager_ != nullptr) {
+        auto keyId = activeCryptoInfo->keyIdData();
+        const bool zeroKeyId = std::all_of(keyId.begin(), keyId.end(),
+            [](const uint8_t byte) { return byte == 0; });
+        if (keyId.empty() || zeroKeyId) {
+          // Some Apple/PlayReady muxers write KID 0 into tenc while the manifest carries the real
+          // KID. Fall back to the DrmInitData key id so the known-key/ClearKey path still works.
+          for (const auto& scheme : drmInitData_.getSchemeData()) {
+            if (scheme.keyId.size() == 16) {
+              keyId = scheme.keyId;
+              activeCryptoInfo->setKeyId(keyId);
+              break;
+            }
+          }
+        }
+        if (!keyId.empty()) {
+          auto key = drmSessionManager_->getKeyForKID(keyId);
+          if (!key.empty()) {
+            activeCryptoInfo->setKey(std::move(key));
+          }
+        }
+      }
+    }
+    packetBuffer->setCryptoInfo(activeCryptoInfo);
+    if (!packetBuffer->isEndOfStream() && !packetBuffer->flagsOnly()) {
+      sampleDataQueue.readToBuffer(packetBuffer, mExtrasHolder);
+    }
   }
   return result;
 }
@@ -296,10 +361,11 @@ void SampleQueue::consume(const AVSample& sample) {
     return;
   }
   appendSampleData(sample.array(), static_cast<int>(sample.size()), sample.timeUs,
-      toBufferFlags(sample.flags));
+      toBufferFlags(sample.flags), sample.cryptoInfo);
 }
 
-void SampleQueue::appendSampleData(const uint8_t* data, const int size, int64_t timeUs, const AVBufferFlags flags) {
+void SampleQueue::appendSampleData(const uint8_t* data, const int size, int64_t timeUs,
+    const AVBufferFlags flags, std::shared_ptr<CryptoInfo> cryptoInfo) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   sampleDataQueue.sampleData(data, size);
   if (upstreamFormatAdjustmentRequired) {
@@ -314,7 +380,7 @@ void SampleQueue::appendSampleData(const uint8_t* data, const int size, int64_t 
   }
   timeUs += sampleOffsetUs;
   const int64_t absoluteOffset = sampleDataQueue.getTotalBytesWritten() - size;
-  commitSample(timeUs, flags, absoluteOffset, size);
+  commitSample(timeUs, flags, absoluteOffset, size, std::move(cryptoInfo));
 }
 
 std::string SampleQueue::getName() const {
@@ -391,6 +457,7 @@ int SampleQueue::readSampleMetadata(FormatHolder& formatHolder,
   }
   sampleExtrasHolder.size = metaInfoQueue[relativeReadIndex].size;
   sampleExtrasHolder.offset = metaInfoQueue[relativeReadIndex].offset;
+  sampleExtrasHolder.cryptoInfo = metaInfoQueue[relativeReadIndex].cryptoInfo;
 
   ++readPosition;
   return Definitions::kResultBufferRead;
@@ -424,7 +491,8 @@ int64_t SampleQueue::discardSampleMetadataToEnd() {
   return discardSamples(length);
 }
 
-void SampleQueue::commitSample(int64_t timeUs, AVBufferFlags sampleFlags, int64_t offset, int size) {
+void SampleQueue::commitSample(int64_t timeUs, AVBufferFlags sampleFlags, int64_t offset, int size,
+    std::shared_ptr<CryptoInfo> cryptoInfo) {
   if (length > 0) {
     // Ensure sample data doesn't overlap.
     assert(metaInfoQueue.back().offset + metaInfoQueue.back().size <= offset);
@@ -433,10 +501,22 @@ void SampleQueue::commitSample(int64_t timeUs, AVBufferFlags sampleFlags, int64_
   //    // TODO how to indicates last sample? different with end of stream
   lastSampleQueued = (sampleFlags & AVBufferFlags::kLastSample) != 0;
   largestQueuedTimestampUs = std::max(largestQueuedTimestampUs, timeUs);
+  if (length == 0 || metaInfoQueue.back().format != upstreamFormat) {
+    currentDrmSessionReference_ = std::make_shared<DrmReferenceLease>();
+    if (drmSessionManager_ != nullptr && !drmInitData_.isEmpty()) {
+      currentDrmSessionReference_->reference =
+          drmSessionManager_->preacquireSession(drmInitData_);
+    }
+  }
+  if (currentDrmSessionReference_ != nullptr) {
+    currentDrmSessionReference_->retain();
+  }
 
   // The sample is appended to the queue, which neither frees nor moves the samples that are already in
   // it: the playback thread reads them while this thread appends.
-  metaInfoQueue.emplace_back(offset, size, timeUs, sampleFlags, upstreamFormat);
+  metaInfoQueue.emplace_back(offset, size, timeUs, sampleFlags, upstreamFormat,
+      std::move(cryptoInfo));
+  metaInfoQueue.back().drmSessionReference = currentDrmSessionReference_;
   ++length;
 }
 
@@ -448,6 +528,9 @@ int64_t SampleQueue::discardUpstreamSampleMetadata(int discardFromIndex) {
       std::max(largestDiscardedTimestampUs, getLargestTimestamp(length));
   lastSampleQueued = (discardCount == 0 && lastSampleQueued);
   for (int i = 0; i < discardCount; ++i) {
+    if (metaInfoQueue.back().drmSessionReference != nullptr) {
+      metaInfoQueue.back().drmSessionReference->release();
+    }
     metaInfoQueue.pop_back();
   }
   if (length != 0) {
@@ -456,17 +539,66 @@ int64_t SampleQueue::discardUpstreamSampleMetadata(int discardFromIndex) {
   return 0;
 }
 
+void SampleQueue::setDrmSessionManager(std::shared_ptr<DrmSessionManager> manager) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  drmSessionManager_ = std::move(manager);
+}
+
+void SampleQueue::setDrmInitData(DrmInitData initData) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (sameDrmInitData(drmInitData_, initData)) {
+    return;
+  }
+  drmInitData_ = std::move(initData);
+  drmInitDataChanged_ = true;
+  downstreamFormat.reset();
+}
+
+void SampleQueue::release() {
+  {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (currentDrmSession_ != nullptr && drmSessionManager_ != nullptr) {
+      drmSessionManager_->releaseSession(currentDrmSession_);
+    }
+    currentDrmSession_.reset();
+    if (currentDrmSessionReference_ != nullptr) {
+      currentDrmSessionReference_->releaseIfIdle();
+    }
+    currentDrmSessionReference_.reset();
+    cryptoInfo_.reset();
+  }
+  reset(true);
+}
+
 void SampleQueue::onFormatResult(const std::shared_ptr<MediaFormat>& newFormat,
     FormatHolder& outputFormatHolder) {
-  downstreamFormat.reset();
   downstreamFormat = newFormat;
   outputFormatHolder.format = newFormat;
-  // TODO handle DRM session
+  if (drmSessionManager_ != nullptr && !drmInitData_.isEmpty() &&
+      (currentDrmSession_ == nullptr || drmInitDataChanged_)) {
+    auto previous = currentDrmSession_;
+    currentDrmSession_ = drmSessionManager_->acquireSession(drmInitData_);
+    drmInitDataChanged_ = false;
+    if (previous != nullptr) {
+      drmSessionManager_->releaseSession(previous);
+    }
+  }
+  outputFormatHolder.drmSession = currentDrmSession_;
+  cryptoInfo_ = currentDrmSession_ != nullptr ? currentDrmSession_->getCryptoInfo() : nullptr;
 }
 
 bool SampleQueue::mayReadSample(int relativeReadIndex) const {
-  // TODO handle DRM session
-  return true;
+  if (drmSessionManager_ == nullptr || drmInitData_.isEmpty()) {
+    return true;
+  }
+  if (currentDrmSession_ == nullptr) {
+    return false;
+  }
+  if (currentDrmSession_->getState() == DrmSession::State::kLoaded) {
+    return true;
+  }
+  const bool encrypted = metaInfoQueue[relativeReadIndex].cryptoInfo != nullptr;
+  return !encrypted && currentDrmSession_->playClearSamplesWithoutKeys();
 }
 
 int SampleQueue::findSampleBefore(int relativeStartIndex,
@@ -514,6 +646,9 @@ int64_t SampleQueue::discardSamples(int discardCount) {
     readPosition = 0;
   }
   for (int i = 0; i < discardCount; ++i) {
+    if (metaInfoQueue.front().drmSessionReference != nullptr) {
+      metaInfoQueue.front().drmSessionReference->release();
+    }
     metaInfoQueue.pop_front();
   }
   if (length == 0) {

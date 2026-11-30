@@ -63,11 +63,16 @@ std::shared_ptr<Timeline::Window> ProgressiveTimeline::getWindow(int windowIndex
 
 ProgressiveMediaSource::ProgressiveMediaSource(const std::shared_ptr<MediaItem>& mediaItem,
     ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory,
-    ExtractorFactory extractorFactory) noexcept
+    ExtractorFactory extractorFactory,
+    std::string inputUrlOverride,
+    std::shared_ptr<DrmSessionManager> drmSessionManager) noexcept
     : mediaItem(mediaItem),
-      inputUrl(mediaItem != nullptr ? mediaItem->getUrl() : std::string()),
+      inputUrl(!inputUrlOverride.empty()
+                   ? std::move(inputUrlOverride)
+                   : (mediaItem != nullptr ? mediaItem->getUrl() : std::string())),
       dataSourceFactory(std::move(dataSourceFactory)),
       extractorFactory(std::move(extractorFactory)),
+      drmSessionManager(std::move(drmSessionManager)),
       timelineIsPlaceholder(true),
       timelineDurationUs(Definitions::kTimeUnset),
       timelineIsSeekable(false),
@@ -130,6 +135,11 @@ std::shared_ptr<MediaPeriod> ProgressiveMediaSource::createPeriod(MediaPeriodId 
     const std::shared_ptr<Allocator>& allocator,
     int64_t startPositionUs) {
   static_cast<void>(startPositionUs);
+  // A source that was never prepared still has to be able to create a period when a wrapping source
+  // (an adaptive source made of per-segment sources) delegates to it.
+  if (extractorFactory == nullptr) {
+    extractorFactory = createDefaultExtractorFactory(inputUrl);
+  }
   // The extractor keeps the state of the demuxing, and it is initialized with the output of one
   // period, so every period gets its own.
   auto extractor = extractorFactory != nullptr ? extractorFactory() : nullptr;
@@ -146,7 +156,8 @@ std::shared_ptr<MediaPeriod> ProgressiveMediaSource::createPeriod(MediaPeriodId 
       dataSourceFactory,
       createEventDispatcher(id),
       loadErrorHandlingPolicy,
-      imageDurationUs);
+      imageDurationUs,
+      drmSessionManager);
   createdPeriods.push_back(period);
   return period;
 }

@@ -242,4 +242,15 @@ void AnalyticsCollector::onUpstreamDiscarded(const int windowIndex,
   });
 }
 
+void AnalyticsCollector::onEmsg(const int windowIndex,
+    const std::optional<MediaPeriodId>& mediaPeriodId, const EmsgEvent& event) {
+  const auto eventTime = createEventTime(windowIndex, mediaPeriodId);
+  dispatch([&eventTime, &event](AnalyticsListener& listener) {
+    listener.onEmsg(eventTime, event);
+  });
+  if (emsgCallback) {
+    emsgCallback(event);
+  }
+}
+
 } // namespace coral

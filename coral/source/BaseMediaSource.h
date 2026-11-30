@@ -60,6 +60,9 @@ public:
     EventListenerDispatcher& operator=(const EventListenerDispatcher& other) = default;
 
     /** Reports that a load started. */
+    /** Dispatches an EMSG event to the source listeners. */
+    void emsg(const EmsgEvent& event) const;
+
     /** Dispatches the creation of the period this dispatcher belongs to. */
     void mediaPeriodCreated() const;
 

@@ -22,6 +22,7 @@
 #include <coral/source/MediaLoadData.h>
 #include <coral/source/MediaPeriod.h>
 #include <coral/source/ProgressiveMediaExtractor.h>
+#include <coral/drm/DrmSession.h>
 #include <coral/source/SampleQueue.h>
 #include <coral/source/SampleStream.h>
 #include <coral/upstream/Allocator.h>
@@ -179,7 +180,8 @@ public:
       DataSourceFactory dataSourceFactory,
       BaseMediaSource::EventListenerDispatcher eventDispatcher = {},
       std::shared_ptr<LoadErrorHandlingPolicy> loadErrorHandlingPolicy = nullptr,
-      int64_t imageDurationUs = Definitions::kTimeUnset) noexcept;
+      int64_t imageDurationUs = Definitions::kTimeUnset,
+      std::shared_ptr<DrmSessionManager> drmSessionManager = nullptr) noexcept;
 
   ~ProgressiveMediaPeriod() override;
 
@@ -309,6 +311,7 @@ private:
 
   /** Decides how a failed load is retried. Never null. */
   std::shared_ptr<LoadErrorHandlingPolicy> loadErrorHandlingPolicy;
+  std::shared_ptr<DrmSessionManager> drmSessionManager;
 
   /** The identifier of the next load, see {@link LoadEventInfo#loadTaskId}. */
   int64_t nextLoadTaskId = 0;

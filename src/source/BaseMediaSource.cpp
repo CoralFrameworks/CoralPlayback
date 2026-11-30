@@ -161,6 +161,22 @@ void BaseMediaSource::EventListenerDispatcher::mediaPeriodCreated() const {
   }
 }
 
+void BaseMediaSource::EventListenerDispatcher::emsg(const EmsgEvent& event) const {
+  const auto lockedSource = source.lock();
+  if (lockedSource == nullptr) {
+    return;
+  }
+  const auto eventWindowIndex = windowIndex;
+  const auto eventMediaPeriodId = mediaPeriodId;
+  for (const auto& listenerAndHandler : lockedSource->getEventListeners()) {
+    const auto eventListener = listenerAndHandler->eventListener;
+    dispatchMediaSourceEvent(listenerAndHandler->eventHandler,
+        [eventListener, eventWindowIndex, eventMediaPeriodId, event] {
+          eventListener->onEmsg(eventWindowIndex, eventMediaPeriodId, event);
+        });
+  }
+}
+
 void BaseMediaSource::EventListenerDispatcher::mediaPeriodReleased() const {
   const auto lockedSource = source.lock();
   if (lockedSource == nullptr) {

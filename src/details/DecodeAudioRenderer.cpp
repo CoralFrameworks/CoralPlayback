@@ -465,7 +465,12 @@ bool DecodeAudioRenderer::feedInputBuffer() {
       //      }
       //      inputBuffer->flip();
       onQueueInputBuffer(inputBuffer);
-      decoder->queueInputBuffer(inputBuffer);
+      const auto cryptoInfo = inputBuffer->cryptoInfo();
+      if (cryptoInfo != nullptr) {
+        decoder->queueSecureInputBuffer(inputBuffer, cryptoInfo);
+      } else {
+        decoder->queueInputBuffer(inputBuffer);
+      }
       inputBuffer = nullptr;
       decoderReceivedBuffers = true;
       decoderCounters.inputBufferCount++;
