@@ -20,4 +20,3 @@
 
 - PlayReady or Widevine protected DASH.
 - Any non-ClearKey DRM scheme.
-- Legacy `HlsSampleStreamWrapper` fallback; unsupported DRM fails instead.

@@ -28,7 +28,7 @@ src/selection/          the track-selection implementation
 src/upstream/           the loading implementation
 src/platform/           the platform bridges (Win32 window, Android surface, Apple IOSurface)
 tests/                  the unit suites
-examples/               validation probes (streaming_probe, dash_manifest_probe)
+examples/               the standalone platform demos (Cocoa on macOS, Win32 on Windows)
 assets/                 the fixtures of the tests and the demo
 scripts/                the bootstrap tools that fetch the dependency repositories
 ```
@@ -280,16 +280,55 @@ Metal device cannot be created they skip with the engine's diagnostics instead o
 cases (`Apple*`) create a real `IOSurface`, bind it through `AppleVideoOutputNodeFactory`, render a
 frame into it and play the fixture through it; they take the same skip when the device is missing.
 
-## Validation tools
+## Examples
 
-The examples/ directory builds the two validation probes: `streaming_probe` (HLS, DASH and Smooth
-frame gates) and `dash_manifest_probe` (DASH manifest inspection).
+`examples/` is a separate project that links the framework through its public API. It is configured on
+its own, or added by a top-level configure of this repository:
 
 ```sh
-cmake -S examples -B build-tools
-cmake --build build-tools
-./build-tools/streaming_probe <manifest-url> --frames 20
+cmake -S examples -B build-demo -DCMAKE_BUILD_TYPE=Release
+cmake --build build-demo
+./build-demo/video_player_demo
 ```
+
+The top-level configure builds the same target at `build/examples/video_player_demo`; the standalone
+project above keeps it in `build-demo/`. The demo plays `assets/video/video720p_5s.mp4` from the
+repository root by default; pass a file to play another one. It is built on macOS, where the window is
+Cocoa, and on Windows, where it is Win32:
+
+```sh
+./build-demo/video_player_demo                              # windowed, plays to the end
+./build-demo/video_player_demo clip.mp4 --size 1280x720
+./build-demo/video_player_demo clip.mp4 --frames 120        # stop after 120 presented frames
+./build-demo/video_player_demo clip.mp4 --cpu               # CPU plane fallback
+./build-demo/video_player_demo clip.mp4 --output frames --frames 30   # headless PNGs
+./build-demo/video_player_demo clip.mp4 --no-audio          # video only, no output device
+./build-demo/video_player_demo clip.mp4 --mute              # keep the device, at zero volume
+```
+
+On Windows the executable is `video_player_demo.exe` and the same options apply; `--size` is the
+window's client area. The demo uploads the decoder's planes by default; `--zero-copy` selects the
+experimental shared-texture path (subject to the Media Foundation completion caveat above), and the
+demo falls back to the upload automatically when the decoder cannot produce textures on the host.
+
+The windowed demo plays the sound track by default; `--no-audio` builds no audio renderer, so it
+also runs on a machine without an output device. On macOS it uses the zero-copy Apple sink unless
+`--cpu` asks for the plane upload; on Windows it uses the plane upload unless `--zero-copy` asks for
+the shared D3D11 texture path. `--output` is headless and leaves the audio off unless `--audio` is
+passed. The macOS window presents the output IOSurface through a layer-backed view and updates it on
+every frame the effect graph commits; the Windows window is the target of the effect graph's swapchain
+and the picture is presented there directly. Esc/Q or closing the window ends either form. With
+`--output <dir>` the demo writes `frame_00001.png` per sampled presentation position, without opening
+a window, so a build machine can verify that decoding, composition and the video output produced
+pixels (macOS reads the IOSurface back; Windows uses `ReadbackOutputNode` for that run):
+
+```sh
+./build-demo/video_player_demo assets/video/video720p_5s.mp4 --output /tmp/coral-frames --frames 5
+```
+
+A project that consumes CoralPlayback as a submodule does not get the example executable: the root
+`CMakeLists.txt` adds `examples/` only when it is the top-level project. See
+[examples/README.md](examples/README.md) for what the demo verifies.
 
 ## License
 
