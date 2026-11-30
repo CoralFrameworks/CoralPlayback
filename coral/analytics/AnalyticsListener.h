@@ -20,6 +20,7 @@
 #include <coral/source/MediaLoadData.h>
 #include <coral/source/MediaPeriodId.h>
 #include <coral/source/Timeline.h>
+#include <coral/source/dash/EmsgParser.h>
 
 #include <cstdint>
 #include <optional>
@@ -158,6 +159,12 @@ public:
   }
 
   /** Called when a load started. */
+  /** Called for an in-band or manifest DASH EMSG event. */
+  virtual void onEmsg(const EventTime& eventTime, const EmsgEvent& event) {
+    static_cast<void>(eventTime);
+    static_cast<void>(event);
+  }
+
   virtual void onLoadStarted(const EventTime& eventTime, const MediaLoadData& mediaLoadData) {
     static_cast<void>(eventTime);
     static_cast<void>(mediaLoadData);

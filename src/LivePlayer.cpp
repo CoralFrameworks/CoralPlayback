@@ -63,14 +63,36 @@ std::unique_ptr<LivePlayer> LivePlayer::create(const std::shared_ptr<MediaItem>&
 
 std::unique_ptr<LivePlayer> LivePlayer::create(const std::shared_ptr<MediaItem>& mediaItem,
                                                const Configuration& configuration) {
+  return create(mediaItem, configuration, std::shared_ptr<MediaSourceFactory>());
+}
+
+std::unique_ptr<LivePlayer> LivePlayer::create(const std::shared_ptr<MediaItem>& mediaItem,
+                                               const Configuration& configuration,
+                                               const std::shared_ptr<MediaSourceFactory>& factory) {
   if (mediaItem == nullptr) {
     return nullptr;
   }
   auto player = std::make_unique<LivePlayer>(
       std::make_unique<AvLivePlayer>(createRenderers(configuration)));
-  player->mImpl->setMediaSourceFactory(std::make_shared<MergingMediaSourceFactory>());
+  player->mImpl->setMediaSourceFactory(factory != nullptr
+                                           ? factory
+                                           : std::make_shared<MergingMediaSourceFactory>());
   player->mImpl->setMediaItem(mediaItem);
   return player;
+}
+
+std::unique_ptr<LivePlayer> LivePlayer::create(const std::shared_ptr<MediaItem>& mediaItem,
+                                               const Configuration& configuration,
+                                               const std::shared_ptr<PlatformPlaybackBackend>& backend) {
+  if (mediaItem == nullptr || backend == nullptr) {
+    return nullptr;
+  }
+  auto player = backend->createPlayer(mediaItem, configuration.audioEnabled,
+      configuration.videoEnabled);
+  if (player == nullptr) {
+    return nullptr;
+  }
+  return std::unique_ptr<LivePlayer>(new LivePlayer(std::move(player)));
 }
 
 std::unique_ptr<LivePlayer> LivePlayer::create(const std::string& url) {
@@ -146,6 +168,10 @@ void LivePlayer::clearLottieOverlays() {
 
 void LivePlayer::setOutputSurface(const std::shared_ptr<VideoSurface>& surface) {
   mImpl->setOutputSurface(surface);
+}
+
+void LivePlayer::setVideoFrameSink(const std::shared_ptr<VideoFrameSink>& sink) {
+  mImpl->setVideoFrameSink(sink);
 }
 
 void LivePlayer::setVideoScalingMode(int mode) {
@@ -290,6 +316,10 @@ bool LivePlayer::isSubtitleEnabled() const {
 
 void LivePlayer::setMediaItem(const std::shared_ptr<MediaItem>& mediaItem) {
   mImpl->setMediaItem(mediaItem);
+}
+
+void LivePlayer::setMediaSourceFactory(const std::shared_ptr<MediaSourceFactory>& factory) {
+  mImpl->setMediaSourceFactory(factory);
 }
 
 void LivePlayer::prepare() {

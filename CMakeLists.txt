@@ -84,6 +84,10 @@ endfunction()
 
 coralplayback_apply_build_settings()
 
+option(CORAL_ENABLE_HLS "Build the HLS media-source module" OFF)
+option(CORAL_ENABLE_DASH "Build the DASH media-source module" OFF)
+option(CORAL_ENABLE_SMOOTHSTREAMING "Build the SmoothStreaming media-source module" OFF)
+
 # `playback` is one target; this switch decides whether it is libcoral-playback.a or
 # libcoral-playback.so (libcoral-playback.dylib on macOS, coral-playback.dll on Windows). A shared
 # CoralPlayback links the framework's static dependencies, so they have to be position independent
@@ -362,6 +366,7 @@ set(PUBLIC_HDRS
     coral/source/SampleDataQueue.h
     coral/source/SampleQueue.h
     coral/source/SampleStream.h
+    coral/source/StreamingUrl.h
     coral/source/SeekParameters.h
     coral/source/SequenceableLoader.h
     coral/source/ShuffleOrder.h
@@ -396,6 +401,8 @@ endif ()
 
 if (WIN32 AND NOT ANDROID)
   list(APPEND PUBLIC_HDRS
+      coral/drm/win/WindowsContentDecryptionModule.h
+      coral/drm/win/WinHttpDrmLicenseCallback.h
       coral/playback/win32/Win32TextureSurface.h
       coral/playback/win32/Win32VideoFrameSource.h
       coral/playback/win32/WindowsHardwareVideoSurface.h
@@ -461,46 +468,10 @@ set(SRCS
     src/details/PlaylistTimeline.cpp
     src/details/PlaylistTimeline.h
     src/details/TraceUtil.h
-    # selection
-    src/selection/AdaptiveTrackSelection.cpp
-    src/selection/BaseTrackSelection.cpp
-    src/selection/DefaultTrackSelector.cpp
-    src/selection/MappingTrackSelector.cpp
-    src/selection/RandomTrackSelection.cpp
-    src/selection/TrackGroup.cpp
-    # source
+    # analytics
     src/analytics/AnalyticsCollector.cpp
-    src/source/AbstractConcatenatedTimeline.cpp
-    src/source/BaseMediaSource.cpp
-    src/source/ClippingMediaPeriod.cpp
-    src/source/ClippingMediaSource.cpp
-    src/source/DefaultProgressiveMediaExtractor.cpp
-    src/source/EmptySampleStream.cpp
-    src/source/MaskingMediaPeriod.cpp
-    src/source/MaskingMediaSource.cpp
-    src/source/MediaItem.cpp
-    src/source/MediaSourceFactory.cpp
-    src/source/PlatformProgressiveMediaExtractor.cpp
-    src/source/ProgressiveMediaPeriod.cpp
-    src/source/ProgressiveMediaSource.cpp
-    src/source/MergingMediaPeriod.cpp
-    src/source/MergingMediaSourceFactory.cpp
-    src/source/MergingMediaSource.cpp
-    src/source/SampleDataQueue.cpp
-    src/source/SampleQueue.cpp
-    src/source/ShuffleOrder.cpp
-    src/source/SilenceMediaPeriod.cpp
-    src/source/SilenceMediaSource.cpp
-    src/source/SilenceSampleStream.cpp
-    src/source/SinglePeriodTimeline.cpp
-    src/source/Timeline.cpp
-    # upstream
-    src/upstream/Allocation.cpp
-    src/upstream/DefaultAllocator.cpp
-    src/upstream/DefaultBandwidthMeter.cpp
-    src/upstream/DefaultLoadErrorHandlingPolicy.cpp
-    src/upstream/Loader.cpp
-    src/upstream/SlidingPercentile.cpp
+    src/drm/DrmKeySystem.cpp
+
     # util
     src/util/SystemLanguage.cpp
     # src
@@ -508,12 +479,16 @@ set(SRCS
     src/details/VideoColorInfo.cpp
     src/LivePlayer.cpp
     src/ostream.cpp
+    src/source/StreamingUrl.cpp
     src/TimedFormatQueue.cpp
     src/UidGenerator.h
 )
 
 if (WIN32 AND NOT ANDROID)
   list(APPEND SRCS
+      src/drm/win/WindowsContentDecryptionModule.cpp
+      src/drm/win/WinHttpDrmLicenseCallback.cpp
+      src/drm/win/WindowsCdmProxy.cpp
       src/platform/win32/Win32TextureSurface.cpp
       src/platform/win32/Win32VideoFrameSource.cpp
       src/platform/win32/WindowsHardwareVideoSurface.cpp
@@ -524,6 +499,15 @@ if (WIN32 AND NOT ANDROID)
       src/platform/win32/WindowsVideoFrameSink.cpp
       src/platform/win32/WindowsVideoInput.cpp
       src/platform/win32/WindowsVideoOutputNodeFactory.cpp
+      src/platform/win32/WindowsPlaybackBackend.cpp
+      src/platform/win32/WindowsMediaEngineExtension.cpp
+      src/platform/win32/WindowsTrustedMediaSource.cpp
+      src/platform/win32/WindowsContentProtectionManager.cpp
+      src/platform/win32/WindowsMediaEngineThread.cpp
+      src/platform/win32/WindowsMediaStreamSource.cpp
+      src/platform/win32/WindowsMediaStream.cpp
+      src/platform/win32/WindowsSampleStream.cpp
+      src/platform/win32/WindowsSampleSource.cpp
   )
 endif ()
 
@@ -552,6 +536,20 @@ if (APPLE)
 endif ()
 
 # ==================================================================================================
+# Media-source modules
+# ==================================================================================================
+add_subdirectory(modules/media-source)
+if (CORAL_ENABLE_HLS)
+  add_subdirectory(modules/media-source-hls)
+endif ()
+if (CORAL_ENABLE_DASH)
+  add_subdirectory(modules/media-source-dash)
+endif ()
+if (CORAL_ENABLE_SMOOTHSTREAMING)
+  add_subdirectory(modules/media-source-smoothstreaming)
+endif ()
+
+# ==================================================================================================
 # Includes and target definition
 # ==================================================================================================
 include_directories(${CORAL_PLAYBACK_PUBLIC_HDR_DIR})
@@ -576,6 +574,7 @@ target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC event)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC extractor)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC graphics)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC media)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC media-source)
 # The media engine's registry wraps the built-in codec/extractor factories with the optional FFmpeg
 # backend, so the renderer creates decoders through it.
 if (TARGET media-registry)
@@ -587,7 +586,7 @@ target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE yuv)
 
 if (WIN32 AND NOT ANDROID)
   target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect_win)
-  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE mfplat mfreadwrite mfuuid ole32)
+  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE mfplat mfreadwrite mfuuid ole32 runtimeobject windowsapp d3d11 dxgi dcomp)
 elseif (ANDROID)
   target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect_android)
 elseif (APPLE)

@@ -36,7 +36,8 @@ DefaultMediaSourceFactory::createMediaSource(const std::shared_ptr<MediaItem>& m
 
 std::shared_ptr<MediaSource>
 ProgressiveMediaSourceFactory::createMediaSource(const std::shared_ptr<MediaItem>& mediaItem) {
-  return std::make_shared<ProgressiveMediaSource>(mediaItem, dataSourceFactory);
+  return std::make_shared<ProgressiveMediaSource>(mediaItem, dataSourceFactory,
+      nullptr, std::string(), drmSessionManager);
 }
 
 } // namespace coral

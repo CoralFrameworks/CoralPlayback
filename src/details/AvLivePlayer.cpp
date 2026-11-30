@@ -136,6 +136,9 @@ AvLivePlayer::AvLivePlayer(const std::vector<std::shared_ptr<Renderer>>& rendere
   // registered before anything can be played, so it never misses an event.
   analyticsCollector = std::make_shared<AnalyticsCollector>();
   playerListeners.push_back(analyticsCollector);
+  analyticsCollector->setEmsgCallback([this](const EmsgEvent& event) {
+    dispatchPlayerEvent([event](EventListener& listener) { listener.onEmsg(event); });
+  });
   mediaSourceList->addEventListener(nullptr, analyticsCollector);
 
   msgThread = std::make_unique<EventThread>("PlayBackThread");

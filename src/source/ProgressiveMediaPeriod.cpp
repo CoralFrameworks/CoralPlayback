@@ -55,7 +55,8 @@ ProgressiveMediaPeriod::ProgressiveMediaPeriod(std::string url,
     DataSourceFactory dataSourceFactory,
     BaseMediaSource::EventListenerDispatcher eventDispatcher,
     std::shared_ptr<LoadErrorHandlingPolicy> loadErrorHandlingPolicy,
-    const int64_t imageDurationUs) noexcept
+    const int64_t imageDurationUs,
+    std::shared_ptr<DrmSessionManager> drmSessionManager) noexcept
     : listener(listener),
       allocator(std::move(allocator)),
       continueLoadingCheckIntervalBytes(DEFAULT_LOADING_CHECK_INTERVAL_BYTES),
@@ -68,6 +69,7 @@ ProgressiveMediaPeriod::ProgressiveMediaPeriod(std::string url,
       dataSourceFactory(std::move(dataSourceFactory)),
       extractor(std::move(extractor)),
       eventDispatcher(std::move(eventDispatcher)),
+      drmSessionManager(std::move(drmSessionManager)),
       loadErrorHandlingPolicy(loadErrorHandlingPolicy != nullptr
                               ? std::move(loadErrorHandlingPolicy)
                               : std::make_shared<DefaultLoadErrorHandlingPolicy>()),
@@ -516,6 +518,7 @@ std::shared_ptr<AVTrackOutput> ProgressiveMediaPeriod::prepareTrackOutput(const 
     }
   }
   auto sampleQueue = std::make_shared<SampleQueue>(allocator, mediaType);
+  sampleQueue->setDrmSessionManager(drmSessionManager);
   sampleQueue->setUpstreamFormatChangeListener(this);
   auto sampleQueueOutput = std::make_shared<SampleQueueOutput>(sampleQueue, this);
   sampleQueue->setUpstreamDiscardedListener(sampleQueueOutput.get());
@@ -587,6 +590,9 @@ void ProgressiveMediaPeriod::reportFatalError(const std::string& message) {
 }
 
 void ProgressiveMediaPeriod::maybeThrowPrepareError() {
+  for (const auto& queue : sampleQueues) {
+    queue->maybeThrowError();
+  }
   if (!fatalErrorMessage.empty()) {
     throw MediaPeriodException(fatalErrorMessage);
   }

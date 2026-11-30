@@ -95,8 +95,10 @@ public:
    *                          read the media of the local file system.
    */
   explicit ProgressiveMediaSourceFactory(
-      ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory = nullptr) noexcept
-      : dataSourceFactory(std::move(dataSourceFactory)) {
+      ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory = nullptr,
+      std::shared_ptr<DrmSessionManager> drmSessionManager = nullptr) noexcept
+      : dataSourceFactory(std::move(dataSourceFactory)),
+        drmSessionManager(std::move(drmSessionManager)) {
   }
 
   std::shared_ptr<MediaSource>
@@ -104,6 +106,7 @@ public:
 
 private:
   ProgressiveMediaPeriod::DataSourceFactory dataSourceFactory;
+  std::shared_ptr<DrmSessionManager> drmSessionManager;
 };
 
 } // namespace coral

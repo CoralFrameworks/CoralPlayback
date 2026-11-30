@@ -16,6 +16,7 @@
 #ifndef CORAL_PLAYBACK_LIVE_PLAYER_H
 #define CORAL_PLAYBACK_LIVE_PLAYER_H
 
+#include <coral/playback/PlatformPlaybackBackend.h>
 #include <coral/playback/Player.h>
 #include <coral/playback/LottieOverlay.h>
 #include <coral/playback/VideoFrameSink.h>
@@ -81,6 +82,16 @@ public:
   static std::unique_ptr<LivePlayer> create(const std::shared_ptr<MediaItem>& mediaItem,
                                             const Configuration& configuration);
 
+  /** Creates a player whose item is turned into a source by @p factory. */
+  static std::unique_ptr<LivePlayer> create(const std::shared_ptr<MediaItem>& mediaItem,
+                                            const Configuration& configuration,
+                                            const std::shared_ptr<MediaSourceFactory>& factory);
+
+  /** Creates a player through a platform-owned pipeline, or null when the backend declines. */
+  static std::unique_ptr<LivePlayer> create(const std::shared_ptr<MediaItem>& mediaItem,
+                                            const Configuration& configuration,
+                                            const std::shared_ptr<PlatformPlaybackBackend>& backend);
+
   explicit LivePlayer(std::unique_ptr<Player> player) noexcept;
 
   ~LivePlayer() override;
@@ -130,6 +141,7 @@ public:
    * @param surface the output surface.
    */
   void setOutputSurface(const std::shared_ptr<VideoSurface>& surface) override;
+  void setVideoFrameSink(const std::shared_ptr<VideoFrameSink>& sink) override;
 
   /**
    * Sets video scaling mode. To make the target video scaling mode effective during playback, this
@@ -229,6 +241,12 @@ public:
    * @param playerItem The new {@link MediaItem}.
    */
   void setMediaItem(const std::shared_ptr<MediaItem>& playerItem) override;
+
+  /**
+   * Sets the factory that turns the media items into media sources. It has to be set before the
+   * item is set, because the item's source is created from the factory that is installed then.
+   */
+  void setMediaSourceFactory(const std::shared_ptr<MediaSourceFactory>& factory) override;
 
   /**
    * Prepares the player for playback

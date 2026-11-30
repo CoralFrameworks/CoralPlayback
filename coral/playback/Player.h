@@ -40,6 +40,7 @@
 namespace coral {
 
 class MediaSourceFactory;
+class VideoFrameSink;
 
 // The analytics listener is a separate concern that needs the types this interface declares, so it is
 // only declared here: a `shared_ptr` to an incomplete type is enough for these declarations.
@@ -150,6 +151,9 @@ public:
 
     /** Called with the timed metadata of one sample when the playback reaches its time. */
     virtual void onMetadata(const Metadata& metadata) {}
+
+    /** Called for an in-band or manifest DASH EMSG event. */
+    virtual void onEmsg(const EmsgEvent& event) { static_cast<void>(event); }
   };
 
   /**
@@ -159,6 +163,11 @@ public:
    * @param surface the output surface.
    */
   virtual void setOutputSurface(const std::shared_ptr<VideoSurface>& surface) = 0;
+
+  /** Optional sink for decoded frames when the platform backend owns video output. */
+  virtual void setVideoFrameSink(const std::shared_ptr<VideoFrameSink>& sink) {
+    static_cast<void>(sink);
+  }
 
   /**
    * How the video is fitted into the output surface.

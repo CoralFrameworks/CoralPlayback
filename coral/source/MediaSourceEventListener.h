@@ -19,6 +19,7 @@
 #include <coral/source/LoadEventInfo.h>
 #include <coral/source/MediaLoadData.h>
 #include <coral/source/MediaPeriodId.h>
+#include <coral/source/dash/EmsgParser.h>
 
 #include <codec/Error.h>
 
@@ -163,6 +164,15 @@ public:
   virtual void onDownstreamFormatChanged(int windowIndex,
       const std::optional<MediaPeriodId>& mediaPeriodId,
       const MediaLoadData& mediaLoadData) {}
+
+  /** Called for an in-band or manifest DASH `emsg` event. */
+  virtual void onEmsg(int windowIndex,
+      const std::optional<MediaPeriodId>& mediaPeriodId,
+      const EmsgEvent& event) {
+    static_cast<void>(windowIndex);
+    static_cast<void>(mediaPeriodId);
+    static_cast<void>(event);
+  }
 };
 
 /**

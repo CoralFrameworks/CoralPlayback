@@ -267,7 +267,11 @@ void DecodeVideoRenderer::flushDecoder() {
   } else {
     mInputBuffer.reset();
     mOutputBuffer.reset();
-    mVideoDecoder->flush();
+    // Recreate the decoder instead of calling its flush(): the ffcodec decoder flush races with
+    // the decode thread and can touch buffers that it has already released. Releasing and
+    // re-initializing is synchronous and leaves the renderer with the same clean state.
+    releaseDecoder();
+    maybeInitDecoder();
     mDecoderReceivedBuffers = false;
   }
 }
@@ -296,8 +300,10 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
     return;
   }
   mWaitingForFirstSampleInFormat = true;
+  const bool drmSessionChanged = mDrmSession != formatHolder.drmSession;
   auto oldFormat = std::move(mInputFormat);
   mInputFormat = formatHolder.format;
+  mDrmSession = formatHolder.drmSession;
   if (mVideoEffectGraph != nullptr) {
     // The extractor reports the display rotation; applying it to the layout keeps a portrait clip
     // upright even when its coded dimensions are landscape.
@@ -312,7 +318,7 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
   }
   if (mVideoDecoder == nullptr) {
     maybeInitDecoder();
-  } else if (!canKeepCodec(oldFormat, mInputFormat)) {
+  } else if (drmSessionChanged || !canKeepCodec(oldFormat, mInputFormat)) {
     if (mDecoderReceivedBuffers) {
       // Signal end of stream and wait for any final output buffers before
       // re-initialization.
@@ -607,11 +613,23 @@ DecodeVideoRenderer::createDecoder(const std::shared_ptr<MediaFormat>& inputForm
   // backend; going through it is what lets a codec the platform cannot open use FFmpeg instead.
   auto& mediaEngine = MediaEngine::getInstance();
   const auto& videoCodecFactory = mediaEngine.getVideoCodecFactory();
+  const bool secure = mDrmSession != nullptr &&
+      mDrmSession->requiresSecureDecoder(inputFormat->getMimeType());
+
   auto decoder = videoCodecFactory != nullptr
-                     ? videoCodecFactory->createVideoDecoder(videoCodecType, manufacturer)
-                     : CreateBuiltinVideoCodecFactory()->createVideoDecoder(videoCodecType, manufacturer);
+                     ? videoCodecFactory->createVideoDecoder(videoCodecType, manufacturer, secure)
+                     : CreateBuiltinVideoCodecFactory()->createVideoDecoder(
+                         videoCodecType, manufacturer, secure);
+  if (secure && decoder == nullptr) {
+    MINILOG_ERROR("no protected decoder is available for {}", inputFormat->getMimeType());
+    return nullptr;
+  }
   if (decoder != nullptr) {
-    decoder->configure(decoderFormat, decoderSurface);
+    if (!decoder->configure(decoderFormat, decoderSurface,
+            mDrmSession != nullptr ? mDrmSession->getCryptoConfig() : nullptr)) {
+      MINILOG_ERROR("the decoder rejected the format or its crypto configuration");
+      return nullptr;
+    }
     decoder->start();
     // A container may omit its colour metadata while the decoder's codec configuration carries it.
     // Report the output format's colour after configuration so the player does not stay on the empty
@@ -687,7 +705,12 @@ bool DecodeVideoRenderer::feedInputBuffer() {
         mWaitingForFirstSampleInFormat = false;
       }
       onQueueInputBuffer(mInputBuffer);
-      mVideoDecoder->queueInputBuffer(std::move(mInputBuffer));
+      const auto cryptoInfo = mInputBuffer->cryptoInfo();
+      if (cryptoInfo != nullptr) {
+        mVideoDecoder->queueSecureInputBuffer(std::move(mInputBuffer), cryptoInfo);
+      } else {
+        mVideoDecoder->queueInputBuffer(std::move(mInputBuffer));
+      }
       mBuffersInCodecCount++;
       mDecoderReceivedBuffers = true;
       decoderCounters.inputBufferCount++;

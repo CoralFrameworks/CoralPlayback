@@ -10,7 +10,9 @@ CoralMedia (`codec`, `media`, `datasource`, `extractor`), CoralGraphics (`graphi
 CoralSubtitle (`subtitle`). It does not depend on CoralUI or CoralCompose.
 
 The repository is both a standalone CMake project and the source of the playback library an
-application links.
+application links. Supported and unsupported capabilities are documented in
+[docs/HLS.md](docs/HLS.md), [docs/DASH.md](docs/DASH.md),
+[docs/SMOOTHSTREAMING.md](docs/SMOOTHSTREAMING.md) and [docs/DRM.md](docs/DRM.md).
 
 ## Layout
 
@@ -26,7 +28,7 @@ src/selection/          the track-selection implementation
 src/upstream/           the loading implementation
 src/platform/           the platform bridges (Win32 window, Android surface, Apple IOSurface)
 tests/                  the unit suites
-examples/               the standalone platform demos (Cocoa on macOS, Win32 on Windows)
+examples/               validation probes (streaming_probe, dash_manifest_probe)
 assets/                 the fixtures of the tests and the demo
 scripts/                the bootstrap tools that fetch the dependency repositories
 ```
@@ -129,10 +131,10 @@ The CMake target is `playback` and the artifact is `coral-playback`: the default
 The configure locates the shared third-party tree itself, in this order, and uses the first candidate
 that has the wrapper it needs:
 
-1. `third_party/` — a standalone checkout (and what CLion sees first);
-2. `../../third_party` — the application tree, two levels above `frameworks/CoralPlayback`;
+1. `third_party/` 閳?a standalone checkout (and what CLion sees first);
+2. `../../third_party` 閳?the application tree, two levels above `frameworks/CoralPlayback`;
 3. `external/CoralMedia/third_party`, `external/CoralCore/third_party` and
-   `external/CoralGraphics/third_party` — the copies the framework submodules carry.
+   `external/CoralGraphics/third_party` 閳?the copies the framework submodules carry.
 
 `-DCORAL_SHARED_THIRD_PARTY_DIR=<directory>` overrides the search; the directory has to contain
 `libgtest/coral`, `libz/coral` and `libyuv`.
@@ -160,9 +162,9 @@ the CLion CMake profile when the tests are not wanted at all.
 The playback core is portable; the pieces that differ are the output node, the audio stream and the
 decoder, each supplied by the framework below CoralPlayback:
 
-- **Decoder and demuxer** — CoralMedia uses VideoToolbox and AudioToolbox through its Darwin codec and
+- **Decoder and demuxer** 閳?CoralMedia uses VideoToolbox and AudioToolbox through its Darwin codec and
   extractor, so H.264/AAC in MP4 plays with the platform decoders.
-- **Audio output** — CoralAudio's Core Audio (AUHAL) backend opens the default output device. It
+- **Audio output** 閳?CoralAudio's Core Audio (AUHAL) backend opens the default output device. It
   converts between the media format and the device format, so a 44.1 kHz track plays on a 48 kHz
   device. `CORAL_COREAUDIO_DEVICE=<name or UID>` selects a device. The player builds the audio
   renderer by default; `LivePlayer::Configuration::audioEnabled` lets a video-only host leave the
@@ -173,13 +175,11 @@ decoder, each supplied by the framework below CoralPlayback:
   playback stayed in `BUFFERING` and the position never moved. `DecodeAudioRenderer` now splits an
   output buffer into sink-sized chunks, which is also what makes it independent of the output
   granularity of any decoder. `check-audio` exercises this path end to end.
-- **Video output** — the library provides the platform bridges for Win32, Android and Apple. On macOS
+- **Video output** 閳?the library provides the platform bridges for Win32, Android and Apple. On macOS
   and iOS an `AppleIOSurface` is the output target: `AppleVideoOutputNodeFactory` turns it into the
   graph's `AppleIOSurfaceOutputNode`, which copies the composed frame into the surface on the GPU.
-  The host then presents that surface without a readback — `examples/video_player_demo.mm` assigns it
-  to a layer-backed `NSView`'s `CALayer.contents`, and an export session would hand the same surface
-  to its encoder.
-- **Video input** — `DecodeVideoRenderer` never inspects a platform frame. It hands each decoded
+  The host then presents that surface without a readback.
+- **Video input** 閳?`DecodeVideoRenderer` never inspects a platform frame. It hands each decoded
   `AVPixelBuffer` to a `VideoFrameSink`, and the platform implementation converts or publishes it.
   A `VideoEffectInput` aggregates the graph's input node, the decoder surface and the sink (plus an
   optional platform graphics context) so the host has one entry point. The default CPU sink
@@ -202,7 +202,7 @@ warns about an older target.
 
 The playback core is the same; the platform pieces below it are the WMF, WASAPI and D3D/RHI ones:
 
-- **Decoder and demuxer** — CoralMedia reads the container with its built-in extractors and decodes
+- **Decoder and demuxer** 閳?CoralMedia reads the container with its built-in extractors and decodes
   H.264/AAC with the Windows Media Foundation transforms. Given a `WindowsHardwareVideoSurface`, the
   decoder opens a Media Foundation DXGI device manager on the application's `ID3D11Device` and returns
   D3D11 textures instead of copying the planes to system memory. HEVC Main10 HDR10/HLG clips decode
@@ -211,16 +211,16 @@ The playback core is the same; the platform pieces below it are the WMF, WASAPI 
   rather than an SDR tone map. The zero-copy input refuses HDR sources for now: the hardware
   transform renegotiates its output to P010, which the D3D11 sink does not sample yet, so the demo
   starts those on the CPU input. Tone mapping and P010 zero-copy are follow-ups.
-- **Audio output** — CoralAudio's WASAPI backend opens the default output device and converts between
+- **Audio output** 閳?CoralAudio's WASAPI backend opens the default output device and converts between
   the media and device formats. `LivePlayer::Configuration::audioEnabled` lets a video-only host leave
   the device alone; the demo's headless `--output` mode does that unless `--audio` is passed.
-- **Video output** — `Win32WindowSurface` wraps the application's `HWND` and
+- **Video output** 閳?`Win32WindowSurface` wraps the application's `HWND` and
   `WindowsVideoOutputNodeFactory` turns it into the graph's `WindowsSwapChainOutputNode`, which
   presents into the window through the RHI (OpenGL through the window's WGL context, Vulkan through
   `VK_KHR_win32_surface`). A host that composites the video itself uses `Win32TextureSurface` +
   `WindowsTextureOutputNodeFactory` instead: the node renders into a ring of shared D3D11 textures and
   `Win32VideoFrameSource` imports the current one into the UI device.
-- **Video input** — `WindowsVideoInput::createCpuInput` is the default: `CpuVideoFrameSink` over
+- **Video input** 閳?`WindowsVideoInput::createCpuInput` is the default: `CpuVideoFrameSink` over
   `VideoFrameInputNode`, the same upload input the macOS `--cpu` demo uses. Media Foundation still
   decodes in hardware when the machine has a hardware transform; without a `HardwareVideoSurface` it
   copies the picture into system memory. `WindowsVideoInput::createZeroCopyInput` is the experimental
@@ -236,13 +236,6 @@ A host that uses the zero-copy path owns the `ID3D11Device`: it must be created 
 multi-thread protection, and it has to outlive the player. `WindowsVideoDevice::create()` creates such
 a device for a host that has none; a host that already renders with Direct3D 11 passes its own device
 to `WindowsVideoInput::createZeroCopyInput`.
-
-The standalone configure needs the shared third-party tree (`libz`, `libyuv`, `libgtest`) and
-CoralGraphics' vendored tree; `scripts/bootstrap.ps1` fetches the first, the CoralGraphics checkout
-carries the second. `examples/video_player_demo_win32.cpp` is the end-to-end demo:
-`samples -> WMF decoder -> shared D3D11 texture -> effect graph -> swapchain` in a real window, with
-`--cpu` for the upload path and an automatic fallback when the decoder cannot produce textures.
-
 
 ## Tests
 
@@ -287,56 +280,16 @@ Metal device cannot be created they skip with the engine's diagnostics instead o
 cases (`Apple*`) create a real `IOSurface`, bind it through `AppleVideoOutputNodeFactory`, render a
 frame into it and play the fixture through it; they take the same skip when the device is missing.
 
-## Examples
+## Validation tools
 
-`examples/` is a separate project that links the framework through its public API. It is configured on
-its own, or added by a top-level configure of this repository:
+The examples/ directory still builds the two validation probes used by the real-stream scripts:
+streaming_probe (HLS, DASH and Smooth frame gates) and dash_manifest_probe (DASH manifest inspection).
 
-```sh
-cmake -S examples -B build-demo -DCMAKE_BUILD_TYPE=Release
-cmake --build build-demo
-./build-demo/video_player_demo
-```
-
-The top-level configure builds the same target at `build/examples/video_player_demo`; the standalone
-project above keeps it in `build-demo/`. The demo plays `assets/video/video720p_5s.mp4` from the
-repository root by default; pass a file to play another one. It is built on macOS, where the window is
-Cocoa, and on Windows, where it is Win32:
-
-```sh
-./build-demo/video_player_demo                              # windowed, plays to the end
-./build-demo/video_player_demo clip.mp4 --size 1280x720
-./build-demo/video_player_demo clip.mp4 --frames 120        # stop after 120 presented frames
-./build-demo/video_player_demo clip.mp4 --cpu               # CPU plane fallback
-./build-demo/video_player_demo clip.mp4 --output frames --frames 30   # headless PNGs
-./build-demo/video_player_demo clip.mp4 --no-audio          # video only, no output device
-./build-demo/video_player_demo clip.mp4 --mute              # keep the device, at zero volume
-```
-
-On Windows the executable is `video_player_demo.exe` and the same options apply; `--size` is the
-window's client area. The demo uploads the decoder's planes by default; `--zero-copy` selects the
-experimental shared-texture path (subject to the Media Foundation completion caveat above), and the
-demo falls back to the upload automatically when the decoder cannot produce textures on the host.
-
-The windowed demo plays the sound track by default; `--no-audio` builds no audio renderer, so it
-also runs on a machine without an output device. On macOS it uses the zero-copy Apple sink unless
-`--cpu` asks for the plane upload; on Windows it uses the plane upload unless `--zero-copy` asks for
-the shared D3D11 texture path. `--output` is headless and leaves the audio off unless `--audio` is
-passed. The
-macOS window presents the output IOSurface through a layer-backed view and updates it on every frame
-the effect graph commits; the Windows window is the target of the effect graph's swapchain and the
-picture is presented there directly. Esc/Q or closing the window ends either form. With
-`--output <dir>` the demo writes `frame_00001.png` per sampled presentation position, without opening
-a window, so a build machine can verify that decoding, composition and the video output produced
-pixels (macOS reads the IOSurface back; Windows uses `ReadbackOutputNode` for that run):
-
-```sh
-./build-demo/video_player_demo assets/video/video720p_5s.mp4 --output /tmp/coral-frames --frames 5
-```
-
-A project that consumes CoralPlayback as a submodule does not get the example executable: the root
-`CMakeLists.txt` adds `examples/` only when it is the top-level project. See
-[examples/README.md](examples/README.md) for what the demo verifies.
+`sh
+cmake -S examples -B build-tools
+cmake --build build-tools
+./build-tools/streaming_probe <manifest-url> --frames 20
+`
 
 ## License
 

@@ -17,6 +17,8 @@
 #ifndef CORAL_PLAYBACK_SOURCE_FORMAT_HOLDER_H
 #define CORAL_PLAYBACK_SOURCE_FORMAT_HOLDER_H
 
+#include <coral/drm/DrmSession.h>
+
 #include <media/Format.h>
 
 #include <memory>
@@ -40,7 +42,13 @@ public:
    */
   std::shared_ptr<MediaFormat> format;
 
-  void clear() { format.reset(); }
+  /** The DRM session associated with the format, or null when unencrypted. */
+  std::shared_ptr<DrmSession> drmSession;
+
+  void clear() {
+    format.reset();
+    drmSession.reset();
+  }
 };
 
 } // namespace coral

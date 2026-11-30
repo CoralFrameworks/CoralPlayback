@@ -17,6 +17,8 @@
 #ifndef CORAL_PLAYBACK_SOURCE_SAMPLE_QUEUE_H
 #define CORAL_PLAYBACK_SOURCE_SAMPLE_QUEUE_H
 
+#include <coral/drm/DrmInitData.h>
+#include <coral/drm/DrmSession.h>
 #include <coral/source/FormatHolder.h>
 #include <coral/source/SampleDataQueue.h>
 #include <coral/upstream/Allocator.h>
@@ -38,6 +40,7 @@ namespace coral {
 struct SampleExtrasHolder {
   int size;
   int offset;
+  std::shared_ptr<CryptoInfo> cryptoInfo;
 
   SampleExtrasHolder() : SampleExtrasHolder(0, 0) {}
 
@@ -122,7 +125,7 @@ public:
    */
   [[nodiscard]] MediaType getMediaType() const { return mediaType; }
 
-  void release() { reset(true); }
+  void release();
 
   /**
    * Clears all resources
@@ -354,6 +357,15 @@ public:
    */
   void setSampleOffsetUs(int64_t newSampleOffsetUs);
 
+  void setDrmSessionManager(std::shared_ptr<DrmSessionManager> manager);
+  void setDrmInitData(DrmInitData initData);
+
+  /** Attaches the CryptoInfo of the active DRM session to the next samples. */
+  void setCryptoInfo(std::shared_ptr<CryptoInfo> cryptoInfo) {
+    cryptoInfo_ = std::move(cryptoInfo);
+  }
+
+
   /**
    * Sets a listener to be notified of changes to the upstream format.
    *
@@ -378,7 +390,8 @@ public:
    * <p>This is what {@link #consume(const AVSample&)} forwards to, and what a caller that holds the raw
    * bytes of a sample uses, e.g. the packet stream of the compositor.
    */
-  void appendSampleData(const uint8_t* data, int size, int64_t timeUs, AVBufferFlags flags);
+  void appendSampleData(const uint8_t* data, int size, int64_t timeUs, AVBufferFlags flags,
+      std::shared_ptr<CryptoInfo> cryptoInfo = nullptr);
 
 protected:
   /**
@@ -422,7 +435,8 @@ private:
 
   int64_t discardSampleMetadataToEnd();
 
-  void commitSample(int64_t timeUs, AVBufferFlags sampleFlags, int64_t offset, int size);
+  void commitSample(int64_t timeUs, AVBufferFlags sampleFlags, int64_t offset, int size,
+      std::shared_ptr<CryptoInfo> cryptoInfo);
 
   int64_t discardUpstreamSampleMetadata(int discardFromIndex);
 
@@ -499,6 +513,30 @@ private:
 
   std::shared_ptr<MediaFormat> upstreamFormat;
   std::shared_ptr<MediaFormat> downstreamFormat;
+  std::shared_ptr<DrmSessionManager> drmSessionManager_;
+  std::shared_ptr<DrmSession> currentDrmSession_;
+  struct DrmReferenceLease {
+    std::shared_ptr<DrmSessionReference> reference;
+    int sampleCount = 0;
+
+    void retain() { ++sampleCount; }
+    void release() {
+      if (sampleCount > 0 && --sampleCount == 0 && reference != nullptr) {
+        reference->release();
+        reference.reset();
+      }
+    }
+    void releaseIfIdle() {
+      if (sampleCount == 0 && reference != nullptr) {
+        reference->release();
+        reference.reset();
+      }
+    }
+  };
+
+  std::shared_ptr<DrmReferenceLease> currentDrmSessionReference_;
+  DrmInitData drmInitData_;
+  bool drmInitDataChanged_ = false;
   UpstreamFormatChangedListener* upstreamFormatChangedListener;
 
   /**
@@ -514,24 +552,29 @@ private:
     int64_t timeUs;
     AVBufferFlags flags;
     std::shared_ptr<MediaFormat> format;
+    std::shared_ptr<CryptoInfo> cryptoInfo;
+    std::shared_ptr<DrmReferenceLease> drmSessionReference;
 
     SampleMetaInfo()
         : offset(0),
           size(0),
           timeUs(Definitions::kTimeUnset),
           flags(AVBufferFlags::kNone),
-          format(nullptr) {}
+          format(nullptr),
+          cryptoInfo(nullptr) {}
 
     explicit SampleMetaInfo(int64_t offset,
         int size,
         int64_t timeUs,
         AVBufferFlags flags,
-        const std::shared_ptr<MediaFormat>& format) noexcept
+        const std::shared_ptr<MediaFormat>& format,
+        std::shared_ptr<CryptoInfo> cryptoInfo) noexcept
         : offset(offset),
           size(size),
           timeUs(timeUs),
           flags(flags),
-          format(format) {}
+          format(format),
+          cryptoInfo(std::move(cryptoInfo)) {}
 
     SampleMetaInfo(const SampleMetaInfo& other) = default;
     SampleMetaInfo& operator=(const SampleMetaInfo& other) = default;
@@ -564,6 +607,8 @@ private:
   bool upstreamFormatRequired;
   bool upstreamFormatAdjustmentRequired;
   int64_t sampleOffsetUs;
+  std::shared_ptr<CryptoInfo> cryptoInfo_;
+
 
   /**
    * Serializes the loading thread, which appends samples, with the playback thread, which reads
