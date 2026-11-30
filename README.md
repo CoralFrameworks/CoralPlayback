@@ -131,10 +131,10 @@ The CMake target is `playback` and the artifact is `coral-playback`: the default
 The configure locates the shared third-party tree itself, in this order, and uses the first candidate
 that has the wrapper it needs:
 
-1. `third_party/` 閳?a standalone checkout (and what CLion sees first);
-2. `../../third_party` 閳?the application tree, two levels above `frameworks/CoralPlayback`;
+1. `third_party/` — a standalone checkout (and what CLion sees first);
+2. `../../third_party` — the application tree, two levels above `frameworks/CoralPlayback`;
 3. `external/CoralMedia/third_party`, `external/CoralCore/third_party` and
-   `external/CoralGraphics/third_party` 閳?the copies the framework submodules carry.
+   `external/CoralGraphics/third_party` — the copies the framework submodules carry.
 
 `-DCORAL_SHARED_THIRD_PARTY_DIR=<directory>` overrides the search; the directory has to contain
 `libgtest/coral`, `libz/coral` and `libyuv`.
@@ -162,9 +162,9 @@ the CLion CMake profile when the tests are not wanted at all.
 The playback core is portable; the pieces that differ are the output node, the audio stream and the
 decoder, each supplied by the framework below CoralPlayback:
 
-- **Decoder and demuxer** 閳?CoralMedia uses VideoToolbox and AudioToolbox through its Darwin codec and
+- **Decoder and demuxer** — CoralMedia uses VideoToolbox and AudioToolbox through its Darwin codec and
   extractor, so H.264/AAC in MP4 plays with the platform decoders.
-- **Audio output** 閳?CoralAudio's Core Audio (AUHAL) backend opens the default output device. It
+- **Audio output** — CoralAudio's Core Audio (AUHAL) backend opens the default output device. It
   converts between the media format and the device format, so a 44.1 kHz track plays on a 48 kHz
   device. `CORAL_COREAUDIO_DEVICE=<name or UID>` selects a device. The player builds the audio
   renderer by default; `LivePlayer::Configuration::audioEnabled` lets a video-only host leave the
@@ -175,11 +175,11 @@ decoder, each supplied by the framework below CoralPlayback:
   playback stayed in `BUFFERING` and the position never moved. `DecodeAudioRenderer` now splits an
   output buffer into sink-sized chunks, which is also what makes it independent of the output
   granularity of any decoder. `check-audio` exercises this path end to end.
-- **Video output** 閳?the library provides the platform bridges for Win32, Android and Apple. On macOS
+- **Video output** — the library provides the platform bridges for Win32, Android and Apple. On macOS
   and iOS an `AppleIOSurface` is the output target: `AppleVideoOutputNodeFactory` turns it into the
   graph's `AppleIOSurfaceOutputNode`, which copies the composed frame into the surface on the GPU.
   The host then presents that surface without a readback.
-- **Video input** 閳?`DecodeVideoRenderer` never inspects a platform frame. It hands each decoded
+- **Video input** — `DecodeVideoRenderer` never inspects a platform frame. It hands each decoded
   `AVPixelBuffer` to a `VideoFrameSink`, and the platform implementation converts or publishes it.
   A `VideoEffectInput` aggregates the graph's input node, the decoder surface and the sink (plus an
   optional platform graphics context) so the host has one entry point. The default CPU sink
@@ -202,7 +202,7 @@ warns about an older target.
 
 The playback core is the same; the platform pieces below it are the WMF, WASAPI and D3D/RHI ones:
 
-- **Decoder and demuxer** 閳?CoralMedia reads the container with its built-in extractors and decodes
+- **Decoder and demuxer** — CoralMedia reads the container with its built-in extractors and decodes
   H.264/AAC with the Windows Media Foundation transforms. Given a `WindowsHardwareVideoSurface`, the
   decoder opens a Media Foundation DXGI device manager on the application's `ID3D11Device` and returns
   D3D11 textures instead of copying the planes to system memory. HEVC Main10 HDR10/HLG clips decode
@@ -211,16 +211,16 @@ The playback core is the same; the platform pieces below it are the WMF, WASAPI 
   rather than an SDR tone map. The zero-copy input refuses HDR sources for now: the hardware
   transform renegotiates its output to P010, which the D3D11 sink does not sample yet, so the demo
   starts those on the CPU input. Tone mapping and P010 zero-copy are follow-ups.
-- **Audio output** 閳?CoralAudio's WASAPI backend opens the default output device and converts between
+- **Audio output** — CoralAudio's WASAPI backend opens the default output device and converts between
   the media and device formats. `LivePlayer::Configuration::audioEnabled` lets a video-only host leave
   the device alone; the demo's headless `--output` mode does that unless `--audio` is passed.
-- **Video output** 閳?`Win32WindowSurface` wraps the application's `HWND` and
+- **Video output** — `Win32WindowSurface` wraps the application's `HWND` and
   `WindowsVideoOutputNodeFactory` turns it into the graph's `WindowsSwapChainOutputNode`, which
   presents into the window through the RHI (OpenGL through the window's WGL context, Vulkan through
   `VK_KHR_win32_surface`). A host that composites the video itself uses `Win32TextureSurface` +
   `WindowsTextureOutputNodeFactory` instead: the node renders into a ring of shared D3D11 textures and
   `Win32VideoFrameSource` imports the current one into the UI device.
-- **Video input** 閳?`WindowsVideoInput::createCpuInput` is the default: `CpuVideoFrameSink` over
+- **Video input** — `WindowsVideoInput::createCpuInput` is the default: `CpuVideoFrameSink` over
   `VideoFrameInputNode`, the same upload input the macOS `--cpu` demo uses. Media Foundation still
   decodes in hardware when the machine has a hardware transform; without a `HardwareVideoSurface` it
   copies the picture into system memory. `WindowsVideoInput::createZeroCopyInput` is the experimental
@@ -282,14 +282,14 @@ frame into it and play the fixture through it; they take the same skip when the 
 
 ## Validation tools
 
-The examples/ directory still builds the two validation probes used by the real-stream scripts:
-streaming_probe (HLS, DASH and Smooth frame gates) and dash_manifest_probe (DASH manifest inspection).
+The examples/ directory builds the two validation probes: `streaming_probe` (HLS, DASH and Smooth
+frame gates) and `dash_manifest_probe` (DASH manifest inspection).
 
-`sh
+```sh
 cmake -S examples -B build-tools
 cmake --build build-tools
 ./build-tools/streaming_probe <manifest-url> --frames 20
-`
+```
 
 ## License
 

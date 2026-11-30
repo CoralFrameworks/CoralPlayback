@@ -1,7 +1,7 @@
 # CoralPlayback validation tools.
 #
-# The player demos were removed together with the protected-media work. These probes remain because
-# the real-stream validation scripts use them to count decoded frames and to inspect DASH manifests.
+# The player demos were removed together with the protected-media work. These probes remain as the
+# manual tools that count decoded frames and inspect DASH manifests.
 
 set(CORALPLAYBACK_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 
