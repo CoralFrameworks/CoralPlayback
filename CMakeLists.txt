@@ -92,10 +92,10 @@ option(CORAL_ENABLE_SMOOTHSTREAMING "Build the SmoothStreaming media-source modu
 # well; the setting is applied before they are added. The option has the same name, default and meaning
 # in every Coral framework, and a top-level project sets it once.
 option(CORAL_BUILD_LIBRARY_SHARED "Build the CoralPlayback library as a shared library" OFF)
+set(CORAL_PLAYBACK_LIBRARY_TYPE STATIC)
 if (CORAL_BUILD_LIBRARY_SHARED)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-  # The target has no explicit type on purpose; this is what makes it a shared library.
-  set(BUILD_SHARED_LIBS ON)
+  set(CORAL_PLAYBACK_LIBRARY_TYPE SHARED)
   if (MSVC)
     # One heap: with the static CRT every module gets its own, and a string built in the library and
     # destroyed in the program trips the debug heap.
@@ -567,7 +567,7 @@ endif ()
 include_directories(${CORAL_PLAYBACK_PUBLIC_HDR_DIR})
 include_directories(src)
 
-add_library(${CORAL_PLAYBACK_TARGET} ${PUBLIC_HDRS} ${SRCS})
+add_library(${CORAL_PLAYBACK_TARGET} ${CORAL_PLAYBACK_LIBRARY_TYPE} ${PUBLIC_HDRS} ${SRCS})
 set_target_properties(${CORAL_PLAYBACK_TARGET} PROPERTIES
     OUTPUT_NAME coral-playback
     FOLDER Libs)
