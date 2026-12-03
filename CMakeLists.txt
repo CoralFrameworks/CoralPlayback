@@ -633,7 +633,7 @@ endif ()
 install(TARGETS ${CORAL_PLAYBACK_TARGET}
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib
-    RUNTIME DESTINATION lib)
+    RUNTIME DESTINATION bin)
 # The public headers are included as <coral/playback/...>, <coral/source/...> and <coral/selection/...>,
 # so `coral/` is what goes under include/.
 install(DIRECTORY ${CORAL_PLAYBACK_PUBLIC_HDR_DIR}/coral DESTINATION include)
