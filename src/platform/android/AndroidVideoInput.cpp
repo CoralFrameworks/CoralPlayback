@@ -20,7 +20,7 @@
 
 #include "AndroidVideoFrameSink.h"
 
-#include <effect/platform/android/AndroidSurfaceTextureInputNode.h>
+#include <coral/effect/platform/android/AndroidSurfaceTextureInputNode.h>
 
 
 namespace coral {

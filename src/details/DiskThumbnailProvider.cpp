@@ -16,7 +16,7 @@
 
 #include <coral/playback/DiskThumbnailProvider.h>
 
-#include <media/PixelBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <algorithm>
 #include <array>

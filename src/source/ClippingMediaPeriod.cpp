@@ -16,7 +16,7 @@
 
 #include <coral/source/ClippingMediaPeriod.h>
 
-#include <media/Types.h>
+#include <coral/media/Types.h>
 
 #include <cassert>
 

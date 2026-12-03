@@ -18,13 +18,13 @@
 
 #include "VideoEffectGraph.h"
 
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
-#include <graphics/Data.h>
-#include <graphics/Image.h>
-#include <graphics/Pixmap.h>
+#include <coral/graphics/Data.h>
+#include <coral/graphics/Image.h>
+#include <coral/graphics/Pixmap.h>
 
-#include <media/PacketBuffer.h>
+#include <coral/media/PacketBuffer.h>
 
 #include <minilog/log.h>
 

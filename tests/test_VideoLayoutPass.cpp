@@ -16,8 +16,8 @@
 
 #include "details/VideoLayoutPass.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectPassNode.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectPassNode.h>
 
 #include <gtest/gtest.h>
 

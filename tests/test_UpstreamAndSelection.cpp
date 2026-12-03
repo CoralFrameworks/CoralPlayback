@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include <media/CryptoDecryptor.h>
+#include <coral/media/CryptoDecryptor.h>
 
 #include <coral/selection/AdaptiveTrackSelection.h>
 #include <coral/selection/DefaultTrackSelector.h>
@@ -39,7 +39,7 @@
 #include <coral/upstream/DefaultBandwidthMeter.h>
 #include <coral/upstream/DefaultLoadErrorHandlingPolicy.h>
 #include <coral/upstream/SlidingPercentile.h>
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 #include <coral/util/SystemLanguage.h>
 
 #include <gtest/gtest.h>

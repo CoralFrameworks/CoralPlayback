@@ -18,7 +18,7 @@
 
 #if defined(__APPLE__)
 
-#include <media/PixelBufferIOSurface.h>
+#include <coral/media/PixelBufferIOSurface.h>
 
 #include <AVFoundation/AVFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>

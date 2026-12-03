@@ -16,7 +16,7 @@
 
 #include "details/LottieOverlayNode.h"
 
-#include <effect/EffectEngine.h>
+#include <coral/effect/EffectEngine.h>
 
 #include <gtest/gtest.h>
 

@@ -9,7 +9,7 @@
 
 #include "HlsSampleStreamWrapper.h"
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <memory>
 #include <string>

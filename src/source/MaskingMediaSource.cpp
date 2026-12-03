@@ -15,7 +15,7 @@
  */
 #include <coral/source/MaskingMediaSource.h>
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 #include "UidGenerator.h"
 

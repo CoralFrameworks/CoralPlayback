@@ -20,14 +20,14 @@
 
 #include <coral/playback/VideoFrameSink.h>
 
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 
-#include <effect/EffectEngine.h>
+#include <coral/effect/EffectEngine.h>
 
-#include <codec/MediaCodecFactory.h>
-#include <media/registry/MediaEngine.h>
-#include <codec/Utilities.h>
-#include <media/Utilities.h>
+#include <coral/codec/MediaCodecFactory.h>
+#include <coral/media/registry/MediaEngine.h>
+#include <coral/codec/Utilities.h>
+#include <coral/media/Utilities.h>
 #include <minilog/log.h>
 
 namespace coral {

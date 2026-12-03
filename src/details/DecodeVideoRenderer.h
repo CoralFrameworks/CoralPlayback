@@ -22,9 +22,9 @@
 
 #include <coral/playback/TimedFormatQueue.h>
 #include <coral/source/FormatHolder.h>
-#include <codec/VideoFrameMetadataListener.h>
-#include <codec/MediaCodec.h>
-#include <media/PacketBuffer.h>
+#include <coral/codec/VideoFrameMetadataListener.h>
+#include <coral/codec/MediaCodec.h>
+#include <coral/media/PacketBuffer.h>
 
 namespace coral {
 

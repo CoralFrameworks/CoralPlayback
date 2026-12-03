@@ -17,8 +17,8 @@
 #ifndef CORAL_PLAYBACK_DETAILS_VIDEO_LAYOUT_PASS_H
 #define CORAL_PLAYBACK_DETAILS_VIDEO_LAYOUT_PASS_H
 
-#include <effect/EffectOutputNode.h>
-#include <effect/EffectTypes.h>
+#include <coral/effect/EffectOutputNode.h>
+#include <coral/effect/EffectTypes.h>
 
 #include <memory>
 #include <string_view>

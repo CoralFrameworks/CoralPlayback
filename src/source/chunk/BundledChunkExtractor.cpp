@@ -2,8 +2,8 @@
 
 #include <coral/source/DefaultProgressiveMediaExtractor.h>
 
-#include <extractor/DefaultExtractorsFactory.h>
-#include <extractor/Extractor.h>
+#include <coral/extractor/DefaultExtractorsFactory.h>
+#include <coral/extractor/Extractor.h>
 
 #include <stdexcept>
 

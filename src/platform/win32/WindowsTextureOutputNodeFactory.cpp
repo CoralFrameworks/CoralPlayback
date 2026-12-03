@@ -20,7 +20,7 @@
 
 #include <coral/playback/win32/Win32TextureSurface.h>
 
-#include <effect/platform/win/WindowsD3D11EncoderOutputNode.h>
+#include <coral/effect/platform/win/WindowsD3D11EncoderOutputNode.h>
 
 namespace coral {
 

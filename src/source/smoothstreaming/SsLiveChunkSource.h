@@ -7,7 +7,7 @@
 
 #include "SsChunkCoreSource.h"
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <cstdint>
 #include <functional>

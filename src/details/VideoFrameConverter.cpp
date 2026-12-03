@@ -16,8 +16,8 @@
 
 #include "VideoFrameConverter.h"
 
-#include <media/ColorInfo.h>
-#include <media/PixelBuffer.h>
+#include <coral/media/ColorInfo.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <libyuv/convert.h>
 

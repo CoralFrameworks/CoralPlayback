@@ -17,7 +17,7 @@
 #include <coral/selection/AdaptiveTrackSelection.h>
 #include <coral/selection/FixedTrackSelection.h>
 
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 #include <coral/upstream/DefaultBandwidthMeter.h>
 
 #include <algorithm>

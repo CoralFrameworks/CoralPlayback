@@ -16,10 +16,10 @@
 
 #include "TextRenderer.h"
 
-#include <extractor/text/DefaultSubtitleParserFactory.h>
+#include <coral/extractor/text/DefaultSubtitleParserFactory.h>
 
-#include <media/Format.h>
-#include <media/PacketBuffer.h>
+#include <coral/media/Format.h>
+#include <coral/media/PacketBuffer.h>
 
 #include <minilog/log.h>
 

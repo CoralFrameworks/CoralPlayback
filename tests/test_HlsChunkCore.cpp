@@ -7,7 +7,7 @@
 
 #include "HlsChunkCoreMediaSource.h"
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <gtest/gtest.h>
 

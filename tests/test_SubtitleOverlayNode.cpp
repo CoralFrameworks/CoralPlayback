@@ -16,14 +16,14 @@
 
 #include "details/SubtitleOverlayNode.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectPassNode.h>
-#include <effect/ReadbackOutputNode.h>
-#include <effect/VideoFrameInputNode.h>
-#include <subtitle/SubtitleRenderer.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectPassNode.h>
+#include <coral/effect/ReadbackOutputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
+#include <coral/subtitle/SubtitleRenderer.h>
 
-#include <graphics/Bitmap.h>
-#include <graphics/Pixmap.h>
+#include <coral/graphics/Bitmap.h>
+#include <coral/graphics/Pixmap.h>
 
 #include <gtest/gtest.h>
 

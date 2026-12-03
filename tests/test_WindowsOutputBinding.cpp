@@ -26,7 +26,7 @@
 #include <coral/playback/win32/WindowsVideoInput.h>
 #include <coral/playback/win32/WindowsVideoOutputNodeFactory.h>
 
-#include <effect/EffectEngine.h>
+#include <coral/effect/EffectEngine.h>
 
 #include <gtest/gtest.h>
 

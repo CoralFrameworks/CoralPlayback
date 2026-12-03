@@ -6,7 +6,7 @@
 #include <coral/source/dash/PlayerEmsgHandler.h>
 #include <coral/source/dash/DashManifestLoader.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <gtest/gtest.h>
 

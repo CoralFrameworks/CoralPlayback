@@ -1,6 +1,6 @@
 #include <coral/source/chunk/InitializationChunk.h>
 
-#include <extractor/DefaultExtractorInput.h>
+#include <coral/extractor/DefaultExtractorInput.h>
 
 #include <algorithm>
 #include <stdexcept>

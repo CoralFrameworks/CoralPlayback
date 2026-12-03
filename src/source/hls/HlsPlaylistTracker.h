@@ -3,7 +3,7 @@
 
 #include <coral/source/hls/HlsPlaylist.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <chrono>
 #include <cstdint>

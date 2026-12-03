@@ -15,7 +15,7 @@
  */
 #include <coral/source/MaskingMediaPeriod.h>
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 #include <utility>
 

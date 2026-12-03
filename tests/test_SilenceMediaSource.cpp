@@ -24,7 +24,7 @@
 #include <coral/source/SilenceMediaSource.h>
 #include <coral/upstream/DefaultAllocator.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <gtest/gtest.h>
 

@@ -16,7 +16,7 @@
 
 #include "DeferredMediaSource.h"
 
-#include <core/event/EventLooper.h>
+#include <coral/core/event/EventLooper.h>
 #include <minilog/log.h>
 
 #include <algorithm>

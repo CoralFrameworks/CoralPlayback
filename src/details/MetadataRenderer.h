@@ -21,7 +21,7 @@
 
 #include <coral/playback/MetadataOutput.h>
 
-#include <extractor/metadata/MetadataDecoder.h>
+#include <coral/extractor/metadata/MetadataDecoder.h>
 
 #include <deque>
 #include <functional>

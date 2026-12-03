@@ -18,7 +18,7 @@
 
 #include <coral/playback/android/AndroidSurface.h>
 
-#include <effect/platform/android/AndroidSurfaceOutputNode.h>
+#include <coral/effect/platform/android/AndroidSurfaceOutputNode.h>
 
 #include <utility>
 

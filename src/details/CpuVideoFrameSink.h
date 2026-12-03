@@ -21,7 +21,7 @@
 
 #include <coral/playback/VideoFrameSink.h>
 
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
 #include <cstdint>
 #include <memory>

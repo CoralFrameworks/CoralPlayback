@@ -4,7 +4,7 @@
 #include <coral/source/BaseMediaSource.h>
 #include <coral/source/ProgressiveMediaSource.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <memory>
 #include <string>

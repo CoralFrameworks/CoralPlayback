@@ -1,6 +1,6 @@
 #include <coral/source/chunk/ContainerMediaChunk.h>
 
-#include <extractor/DefaultExtractorInput.h>
+#include <coral/extractor/DefaultExtractorInput.h>
 
 #include <algorithm>
 #include <limits>

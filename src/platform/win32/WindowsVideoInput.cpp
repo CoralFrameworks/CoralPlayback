@@ -23,8 +23,8 @@
 
 #include "details/CpuVideoFrameSink.h"
 
-#include <effect/VideoFrameInputNode.h>
-#include <effect/platform/win/WindowsD3D11InputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
+#include <coral/effect/platform/win/WindowsD3D11InputNode.h>
 
 #include <minilog/log.h>
 

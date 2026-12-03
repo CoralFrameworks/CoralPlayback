@@ -16,7 +16,7 @@
 
 #include <coral/source/AbstractConcatenatedTimeline.h>
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 namespace coral {
 

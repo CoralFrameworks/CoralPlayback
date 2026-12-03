@@ -82,21 +82,33 @@ function(coralplayback_apply_build_settings)
   endif ()
 endfunction()
 
-coralplayback_apply_build_settings()
-
 option(CORAL_ENABLE_HLS "Build the HLS media-source module" OFF)
 option(CORAL_ENABLE_DASH "Build the DASH media-source module" OFF)
 option(CORAL_ENABLE_SMOOTHSTREAMING "Build the SmoothStreaming media-source module" OFF)
 
 # `playback` is one target; this switch decides whether it is libcoral-playback.a or
 # libcoral-playback.so (libcoral-playback.dylib on macOS, coral-playback.dll on Windows). A shared
-# CoralPlayback links the framework's static dependencies, so they have to be position independent
-# as well; the setting is applied before they are added.
-option(BUILD_SHARED_LIBS "Build the CoralPlayback library as a shared library" OFF)
-if (BUILD_SHARED_LIBS)
+# CoralPlayback links the framework's static dependencies, so they have to be position independent as
+# well; the setting is applied before they are added. The option has the same name, default and meaning
+# in every Coral framework, and a top-level project sets it once.
+option(CORAL_BUILD_LIBRARY_SHARED "Build the CoralPlayback library as a shared library" OFF)
+set(CORAL_PLAYBACK_LIBRARY_TYPE STATIC)
+if (CORAL_BUILD_LIBRARY_SHARED)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  set(CORAL_PLAYBACK_LIBRARY_TYPE SHARED)
+  if (MSVC)
+    # One heap: with the static CRT every module gets its own, and a string built in the library and
+    # destroyed in the program trips the debug heap.
+    set(USE_STATIC_CRT OFF CACHE BOOL "Link against the static runtime libraries." FORCE)
+    message(STATUS "CoralPlayback: shared build; using the dynamic CRT (USE_STATIC_CRT forced OFF)")
+  endif ()
+  # The library lands in `lib`, the programs that link it in `bin`.
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 endif ()
 
+coralplayback_apply_build_settings()
 # Indicates whether CoralPlayback is a standalone project.
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(CORAL_PLAYBACK_TOP_LEVEL ON)
@@ -219,7 +231,7 @@ set(CORAL_BUILD_TESTS OFF)
 set(MINILOG_BUILD_TESTS OFF)
 
 # CoralCore provides utils, core, event and minilog.
-if (NOT TARGET utils)
+if (NOT TARGET coral-core AND NOT TARGET utils)
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CoralCore/CMakeLists.txt")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/CoralCore" "${CMAKE_BINARY_DIR}/coral-core")
   elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CoralCore/CMakeLists.txt")
@@ -231,7 +243,7 @@ if (NOT TARGET utils)
 endif ()
 
 # CoralMedia provides codec, media, datasource, extractor and muxer.
-if (NOT TARGET codec OR NOT TARGET extractor)
+if ((NOT TARGET coral-media AND NOT TARGET codec) OR (NOT TARGET coral-media AND NOT TARGET extractor))
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CoralMedia/CMakeLists.txt")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/CoralMedia" "${CMAKE_BINARY_DIR}/coral-media")
   elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CoralMedia/CMakeLists.txt")
@@ -243,7 +255,7 @@ if (NOT TARGET codec OR NOT TARGET extractor)
 endif ()
 
 # CoralAudio provides audio, which the player's audio renderer links.
-if (NOT TARGET audio)
+if (NOT TARGET coral-audio AND NOT TARGET audio)
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CoralAudio/CMakeLists.txt")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/CoralAudio" "${CMAKE_BINARY_DIR}/coral-audio")
   elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CoralAudio/CMakeLists.txt")
@@ -257,7 +269,7 @@ endif ()
 # CoralGraphics provides graphics and, with CORAL_GRAPHICS_WITH_EFFECT=ON, effect. Playback renders
 # through the effect graph, so a UI-only build without effect is refused here rather than failing at
 # link time.
-if (NOT TARGET graphics OR NOT TARGET effect)
+if (NOT TARGET coral-graphics AND (NOT TARGET graphics OR NOT TARGET effect))
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CoralGraphics/CMakeLists.txt")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/CoralGraphics" "${CMAKE_BINARY_DIR}/coral-graphics")
   elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CoralGraphics/CMakeLists.txt")
@@ -267,12 +279,12 @@ if (NOT TARGET graphics OR NOT TARGET effect)
         "CoralPlayback needs CoralGraphics. Run scripts/bootstrap.sh, or add CoralGraphics before CoralPlayback.")
   endif ()
 endif ()
-if (NOT TARGET effect)
+if (NOT TARGET coral-graphics AND NOT TARGET effect)
   message(FATAL_ERROR "CoralPlayback requires CoralGraphics with CORAL_GRAPHICS_WITH_EFFECT=ON.")
 endif ()
 
 # CoralSubtitle provides subtitle, which burns the cues into the video frames.
-if (NOT TARGET subtitle)
+if (NOT TARGET coral-subtitle AND NOT TARGET subtitle)
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/CoralSubtitle/CMakeLists.txt")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/CoralSubtitle" "${CMAKE_BINARY_DIR}/coral-subtitle")
   elseif (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CoralSubtitle/CMakeLists.txt")
@@ -293,136 +305,136 @@ unset(_coralplayback_build_tests)
 # The target is named `playback`, which is what the rest of Coral links; the artifact is named
 # `coral-playback` so the installed library is libcoral-playback.a or libcoral-playback.so.
 set(CORAL_PLAYBACK_TARGET playback)
-set(CORAL_PLAYBACK_PUBLIC_HDR_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(CORAL_PLAYBACK_PUBLIC_HDR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 set(PUBLIC_HDRS
-    coral/playback/AudioRenderStats.h
-    coral/playback/ChapterThumbnailProvider.h
-    coral/playback/Chapters.h
-    coral/playback/DefaultMediaClock.h
-    coral/playback/DiskThumbnailProvider.h
-    coral/playback/LivePlayer.h
-    coral/playback/LoadControl.h
-    coral/playback/MediaClock.h
-    coral/playback/LottieOverlay.h
-    coral/playback/MetadataOutput.h
-    coral/playback/PlaybackInfo.h
-    coral/playback/Parameters.h
-    coral/playback/Player.h
-    coral/playback/Renderer.h
-    coral/playback/StandaloneClock.h
-    coral/playback/TextOutput.h
-    coral/playback/Thumbnail.h
-    coral/playback/ThumbnailCache.h
-    coral/playback/TimedFormatQueue.h
-    coral/playback/Tracks.h
-    coral/playback/VideoColorInfo.h
-    coral/playback/VideoFrameOutput.h
-    coral/playback/VideoFrameSink.h
-    coral/playback/VideoOutput.h
-    coral/playback/Volume.h
-    coral/playback/win32/Win32WindowSurface.h
+    include/coral/playback/AudioRenderStats.h
+    include/coral/playback/ChapterThumbnailProvider.h
+    include/coral/playback/Chapters.h
+    include/coral/playback/DefaultMediaClock.h
+    include/coral/playback/DiskThumbnailProvider.h
+    include/coral/playback/LivePlayer.h
+    include/coral/playback/LoadControl.h
+    include/coral/playback/MediaClock.h
+    include/coral/playback/LottieOverlay.h
+    include/coral/playback/MetadataOutput.h
+    include/coral/playback/PlaybackInfo.h
+    include/coral/playback/Parameters.h
+    include/coral/playback/Player.h
+    include/coral/playback/Renderer.h
+    include/coral/playback/StandaloneClock.h
+    include/coral/playback/TextOutput.h
+    include/coral/playback/Thumbnail.h
+    include/coral/playback/ThumbnailCache.h
+    include/coral/playback/TimedFormatQueue.h
+    include/coral/playback/Tracks.h
+    include/coral/playback/VideoColorInfo.h
+    include/coral/playback/VideoFrameOutput.h
+    include/coral/playback/VideoFrameSink.h
+    include/coral/playback/VideoOutput.h
+    include/coral/playback/Volume.h
+    include/coral/playback/win32/Win32WindowSurface.h
     # selection
-    coral/selection/AdaptiveTrackSelection.h
-    coral/selection/BaseTrackSelection.h
-    coral/selection/Configuration.h
-    coral/selection/DefaultParameters.h
-    coral/selection/DefaultTrackSelector.h
-    coral/selection/FixedTrackSelection.h
-    coral/selection/MappingTrackSelector.h
-    coral/selection/RandomTrackSelection.h
-    coral/selection/SelectionCapabilities.h
-    coral/selection/TrackGroup.h
-    coral/selection/TrackSelection.h
-    coral/selection/TrackSelector.h
-    coral/selection/TrackSelectorResult.h
+    include/coral/selection/AdaptiveTrackSelection.h
+    include/coral/selection/BaseTrackSelection.h
+    include/coral/selection/Configuration.h
+    include/coral/selection/DefaultParameters.h
+    include/coral/selection/DefaultTrackSelector.h
+    include/coral/selection/FixedTrackSelection.h
+    include/coral/selection/MappingTrackSelector.h
+    include/coral/selection/RandomTrackSelection.h
+    include/coral/selection/SelectionCapabilities.h
+    include/coral/selection/TrackGroup.h
+    include/coral/selection/TrackSelection.h
+    include/coral/selection/TrackSelector.h
+    include/coral/selection/TrackSelectorResult.h
     # source
-    coral/analytics/AnalyticsCollector.h
-    coral/analytics/AnalyticsListener.h
-    coral/source/AbstractConcatenatedTimeline.h
-    coral/source/BaseMediaSource.h
-    coral/source/ClippingMediaPeriod.h
-    coral/source/ClippingMediaSource.h
-    coral/source/DefaultProgressiveMediaExtractor.h
-    coral/source/EmptySampleStream.h
-    coral/source/FormatHolder.h
-    coral/source/ForwardingTimeline.h
-    coral/source/LoadEventInfo.h
-    coral/source/MaskingMediaPeriod.h
-    coral/source/MaskingMediaSource.h
-    coral/source/MediaItem.h
-    coral/source/MediaLoadData.h
-    coral/source/MediaPeriod.h
-    coral/source/MediaPeriodId.h
-    coral/source/MediaPeriodInfo.h
-    coral/source/MediaSource.h
-    coral/source/MediaSourceEventListener.h
-    coral/source/MediaSourceFactory.h
-    coral/source/PlatformProgressiveMediaExtractor.h
-    coral/source/ProgressiveMediaExtractor.h
-    coral/source/ProgressiveMediaPeriod.h
-    coral/source/ProgressiveMediaSource.h
-    coral/source/RepeatMode.h
-    coral/source/SampleDataQueue.h
-    coral/source/SampleQueue.h
-    coral/source/SampleStream.h
-    coral/source/StreamingUrl.h
-    coral/source/SeekParameters.h
-    coral/source/SequenceableLoader.h
-    coral/source/ShuffleOrder.h
-    coral/source/SilenceMediaPeriod.h
-    coral/source/SilenceMediaSource.h
-    coral/source/SilenceSampleStream.h
-    coral/source/SinglePeriodTimeline.h
-    coral/source/Timeline.h
+    include/coral/analytics/AnalyticsCollector.h
+    include/coral/analytics/AnalyticsListener.h
+    include/coral/source/AbstractConcatenatedTimeline.h
+    include/coral/source/BaseMediaSource.h
+    include/coral/source/ClippingMediaPeriod.h
+    include/coral/source/ClippingMediaSource.h
+    include/coral/source/DefaultProgressiveMediaExtractor.h
+    include/coral/source/EmptySampleStream.h
+    include/coral/source/FormatHolder.h
+    include/coral/source/ForwardingTimeline.h
+    include/coral/source/LoadEventInfo.h
+    include/coral/source/MaskingMediaPeriod.h
+    include/coral/source/MaskingMediaSource.h
+    include/coral/source/MediaItem.h
+    include/coral/source/MediaLoadData.h
+    include/coral/source/MediaPeriod.h
+    include/coral/source/MediaPeriodId.h
+    include/coral/source/MediaPeriodInfo.h
+    include/coral/source/MediaSource.h
+    include/coral/source/MediaSourceEventListener.h
+    include/coral/source/MediaSourceFactory.h
+    include/coral/source/PlatformProgressiveMediaExtractor.h
+    include/coral/source/ProgressiveMediaExtractor.h
+    include/coral/source/ProgressiveMediaPeriod.h
+    include/coral/source/ProgressiveMediaSource.h
+    include/coral/source/RepeatMode.h
+    include/coral/source/SampleDataQueue.h
+    include/coral/source/SampleQueue.h
+    include/coral/source/SampleStream.h
+    include/coral/source/StreamingUrl.h
+    include/coral/source/SeekParameters.h
+    include/coral/source/SequenceableLoader.h
+    include/coral/source/ShuffleOrder.h
+    include/coral/source/SilenceMediaPeriod.h
+    include/coral/source/SilenceMediaSource.h
+    include/coral/source/SilenceSampleStream.h
+    include/coral/source/SinglePeriodTimeline.h
+    include/coral/source/Timeline.h
     # upstream
-    coral/upstream/Allocation.h
-    coral/upstream/Allocator.h
-    coral/upstream/BandwidthMeter.h
-    coral/upstream/DefaultAllocator.h
-    coral/upstream/DefaultBandwidthMeter.h
-    coral/upstream/DefaultLoadErrorHandlingPolicy.h
-    coral/upstream/LoadErrorHandlingPolicy.h
-    coral/upstream/Loader.h
-    coral/upstream/SlidingPercentile.h
-    coral/upstream/TransferListener.h
+    include/coral/upstream/Allocation.h
+    include/coral/upstream/Allocator.h
+    include/coral/upstream/BandwidthMeter.h
+    include/coral/upstream/DefaultAllocator.h
+    include/coral/upstream/DefaultBandwidthMeter.h
+    include/coral/upstream/DefaultLoadErrorHandlingPolicy.h
+    include/coral/upstream/LoadErrorHandlingPolicy.h
+    include/coral/upstream/Loader.h
+    include/coral/upstream/SlidingPercentile.h
+    include/coral/upstream/TransferListener.h
     # util
-    coral/util/SystemLanguage.h
+    include/coral/util/SystemLanguage.h
 )
 
 if (ANDROID)
   list(APPEND PUBLIC_HDRS
-      coral/playback/android/AndroidJniSurface.h
-      coral/playback/android/AndroidSurface.h
-      coral/playback/android/AndroidVideoInput.h
-      coral/playback/android/AndroidVideoOutputNodeFactory.h
+      include/coral/playback/android/AndroidJniSurface.h
+      include/coral/playback/android/AndroidSurface.h
+      include/coral/playback/android/AndroidVideoInput.h
+      include/coral/playback/android/AndroidVideoOutputNodeFactory.h
   )
 endif ()
 
 if (WIN32 AND NOT ANDROID)
   list(APPEND PUBLIC_HDRS
-      coral/drm/win/WindowsContentDecryptionModule.h
-      coral/drm/win/WinHttpDrmLicenseCallback.h
-      coral/playback/win32/Win32TextureSurface.h
-      coral/playback/win32/Win32VideoFrameSource.h
-      coral/playback/win32/WindowsHardwareVideoSurface.h
-      coral/playback/win32/WindowsThumbnailProvider.h
-      coral/playback/win32/WindowsTextureOutputNodeFactory.h
-      coral/playback/win32/WindowsVideoDevice.h
-      coral/playback/win32/WindowsVideoFrameSink.h
-      coral/playback/win32/WindowsVideoInput.h
-      coral/playback/win32/WindowsVideoOutputNodeFactory.h
+      include/coral/drm/win/WindowsContentDecryptionModule.h
+      include/coral/drm/win/WinHttpDrmLicenseCallback.h
+      include/coral/playback/win32/Win32TextureSurface.h
+      include/coral/playback/win32/Win32VideoFrameSource.h
+      include/coral/playback/win32/WindowsHardwareVideoSurface.h
+      include/coral/playback/win32/WindowsThumbnailProvider.h
+      include/coral/playback/win32/WindowsTextureOutputNodeFactory.h
+      include/coral/playback/win32/WindowsVideoDevice.h
+      include/coral/playback/win32/WindowsVideoFrameSink.h
+      include/coral/playback/win32/WindowsVideoInput.h
+      include/coral/playback/win32/WindowsVideoOutputNodeFactory.h
   )
 endif ()
 
 if (APPLE)
   list(APPEND PUBLIC_HDRS
-      coral/playback/apple/AppleHardwareVideoSurface.h
-      coral/playback/apple/AppleIOSurface.h
-      coral/playback/apple/AppleVideoFrameSource.h
-      coral/playback/apple/AppleVideoInput.h
-      coral/playback/apple/AppleThumbnailProvider.h
-      coral/playback/apple/AppleVideoOutputNodeFactory.h
+      include/coral/playback/apple/AppleHardwareVideoSurface.h
+      include/coral/playback/apple/AppleIOSurface.h
+      include/coral/playback/apple/AppleVideoFrameSource.h
+      include/coral/playback/apple/AppleVideoInput.h
+      include/coral/playback/apple/AppleThumbnailProvider.h
+      include/coral/playback/apple/AppleVideoOutputNodeFactory.h
   )
 endif ()
 
@@ -538,15 +550,15 @@ endif ()
 # ==================================================================================================
 # Media-source modules
 # ==================================================================================================
-add_subdirectory(modules/media-source)
+add_subdirectory(src/media-source)
 if (CORAL_ENABLE_HLS)
-  add_subdirectory(modules/media-source-hls)
+  add_subdirectory(src/media-source-hls)
 endif ()
 if (CORAL_ENABLE_DASH)
-  add_subdirectory(modules/media-source-dash)
+  add_subdirectory(src/media-source-dash)
 endif ()
 if (CORAL_ENABLE_SMOOTHSTREAMING)
-  add_subdirectory(modules/media-source-smoothstreaming)
+  add_subdirectory(src/media-source-smoothstreaming)
 endif ()
 
 # ==================================================================================================
@@ -555,7 +567,7 @@ endif ()
 include_directories(${CORAL_PLAYBACK_PUBLIC_HDR_DIR})
 include_directories(src)
 
-add_library(${CORAL_PLAYBACK_TARGET} ${PUBLIC_HDRS} ${SRCS})
+add_library(${CORAL_PLAYBACK_TARGET} ${CORAL_PLAYBACK_LIBRARY_TYPE} ${PUBLIC_HDRS} ${SRCS})
 set_target_properties(${CORAL_PLAYBACK_TARGET} PROPERTIES
     OUTPUT_NAME coral-playback
     FOLDER Libs)
@@ -565,22 +577,32 @@ target_include_directories(${CORAL_PLAYBACK_TARGET} PUBLIC ${CORAL_PLAYBACK_PUBL
 # ==================================================================================================
 # Dependencies
 # ==================================================================================================
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC audio)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC codec)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC core)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC datasource)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC event)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC extractor)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC graphics)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC media)
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC media-source)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-core)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-media)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-audio)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-graphics)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE $<BUILD_INTERFACE:media-source>)
+# The streaming modules are object libraries too: their objects are part of the framework library, so
+# the archive and the shared object are self-contained.
+if (TARGET media-source-hls)
+  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE $<BUILD_INTERFACE:media-source-hls>)
+endif ()
+if (TARGET media-source-dash)
+  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE $<BUILD_INTERFACE:media-source-dash>)
+endif ()
+if (TARGET media-source-smoothstreaming)
+  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE $<BUILD_INTERFACE:media-source-smoothstreaming>)
+endif ()
+if (WIN32)
+  # The effect GL resolver uses the GL entry points, and the Media Foundation presenter its renderer activation.
+  target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE opengl32 mfplat evr mf strmiids mfuuid)
+endif ()
 # The media engine's registry wraps the built-in codec/extractor factories with the optional FFmpeg
 # backend, so the renderer creates decoders through it.
 if (TARGET media-registry)
-  target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC media-registry)
+  # (the media registry is part of coral-media)
 endif ()
-target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC subtitle)
+target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-subtitle)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE minilog)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE yuv)
 

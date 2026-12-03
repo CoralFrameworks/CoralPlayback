@@ -18,10 +18,10 @@
 
 #if defined(_WIN32)
 
-#include <codec/HardwareVideo.h>
-#include <effect/platform/win/WindowsD3D11InputNode.h>
-#include <media/ColorInfo.h>
-#include <media/PixelBuffer.h>
+#include <coral/codec/HardwareVideo.h>
+#include <coral/effect/platform/win/WindowsD3D11InputNode.h>
+#include <coral/media/ColorInfo.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <minilog/log.h>
 

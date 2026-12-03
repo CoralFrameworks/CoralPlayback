@@ -17,7 +17,7 @@
 
 #include <coral/source/ProgressiveMediaSource.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <utility>
 

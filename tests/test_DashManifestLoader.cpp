@@ -1,6 +1,6 @@
 #include <coral/source/dash/DashManifestLoader.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <gtest/gtest.h>
 

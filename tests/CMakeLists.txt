@@ -7,9 +7,9 @@ set(TARGET test_playback_source)
 # The progressive source is tested against the media fixtures of the extractor module, which is where
 # the builders of the container formats live. They are shared rather than duplicated: a standalone
 # checkout carries CoralMedia under external/, and an application tree keeps it beside this repository.
-set(EXTRACTOR_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../external/CoralMedia/modules/extractor/tests")
+set(EXTRACTOR_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../external/CoralMedia/tests/extractor")
 if (NOT EXISTS "${EXTRACTOR_TEST_DIR}/TestMedia.h")
-  set(EXTRACTOR_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../CoralMedia/modules/extractor/tests")
+  set(EXTRACTOR_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../CoralMedia/tests/extractor")
 endif ()
 
 # The ruby geometry is measured by a pure function of the subtitle renderer, so the vertical ruby case

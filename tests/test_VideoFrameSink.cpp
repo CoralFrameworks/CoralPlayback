@@ -26,10 +26,10 @@
 #include <coral/playback/Player.h>
 #include <coral/playback/VideoFrameSink.h>
 
-#include <effect/EffectEngine.h>
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
-#include <media/PixelBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <gtest/gtest.h>
 

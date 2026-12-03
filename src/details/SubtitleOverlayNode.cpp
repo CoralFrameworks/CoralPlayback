@@ -16,13 +16,13 @@
 
 #include "SubtitleOverlayNode.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectPassNode.h>
-#include <effect/EffectShader.h>
-#include <effect/EffectTexture.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectPassNode.h>
+#include <coral/effect/EffectShader.h>
+#include <coral/effect/EffectTexture.h>
 
-#include <graphics/Bitmap.h>
-#include <graphics/Pixmap.h>
+#include <coral/graphics/Bitmap.h>
+#include <coral/graphics/Pixmap.h>
 
 #include <utility>
 

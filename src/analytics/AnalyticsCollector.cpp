@@ -15,7 +15,7 @@
  */
 #include <coral/analytics/AnalyticsCollector.h>
 
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 
 #include <algorithm>
 #include <utility>

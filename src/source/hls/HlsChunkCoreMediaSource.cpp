@@ -10,7 +10,7 @@
 #include <coral/source/chunk/BundledChunkExtractor.h>
 #include <coral/source/chunk/ChunkMediaPeriod.h>
 #include <coral/source/chunk/ContainerMediaChunk.h>
-#include <media/CryptoDecryptor.h>
+#include <coral/media/CryptoDecryptor.h>
 
 #include <algorithm>
 #include <chrono>

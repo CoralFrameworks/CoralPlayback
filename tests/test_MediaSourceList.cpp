@@ -27,7 +27,7 @@
 // target for the include path that exposes it.
 #include "details/MediaSourceList.h"
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <gtest/gtest.h>
 

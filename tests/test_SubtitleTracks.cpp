@@ -19,14 +19,14 @@
 #include <coral/playback/Tracks.h>
 #include <coral/playback/TextOutput.h>
 
-#include <media/Format.h>
-#include <media/Metadata.h>
-#include <media/MetadataEntries.h>
-#include <media/Types.h>
+#include <coral/media/Format.h>
+#include <coral/media/Metadata.h>
+#include <coral/media/MetadataEntries.h>
+#include <coral/media/Types.h>
 
-#include <extractor/text/CueGroup.h>
-#include <muxer/Muxer.h>
-#include <muxer/MuxerFactory.h>
+#include <coral/extractor/text/CueGroup.h>
+#include <coral/muxer/Muxer.h>
+#include <coral/muxer/MuxerFactory.h>
 
 #include <gtest/gtest.h>
 

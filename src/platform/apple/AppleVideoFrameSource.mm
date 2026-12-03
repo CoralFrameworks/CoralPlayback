@@ -18,8 +18,8 @@
 
 #include <coral/playback/apple/AppleIOSurface.h>
 
-#include <backend/Device.h>
-#include <backend/Handles.h>
+#include <coral/backend/Device.h>
+#include <coral/backend/Handles.h>
 
 #include <utility>
 
