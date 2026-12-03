@@ -52,8 +52,6 @@ function(coralplayback_apply_build_settings)
     endif ()
   endif ()
 
-  # Windows: generate the .def that makes a DLL import library. CL.EXE does not produce one from
-  # __declspec(dllexport) alone in every configuration.
   if (WIN32)
     set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON PARENT_SCOPE)
   endif ()
@@ -61,24 +59,28 @@ function(coralplayback_apply_build_settings)
   set(CMAKE_CXX_STANDARD 20 PARENT_SCOPE)
   set(CMAKE_CXX_STANDARD_REQUIRED ON PARENT_SCOPE)
 
+  # Accumulate every platform addition locally and publish CMAKE_CXX_FLAGS once. A variable set with
+  # PARENT_SCOPE is not updated in this scope, so reading CMAKE_CXX_FLAGS back after one of those calls
+  # silently discarded the flags that had just been added.
+  set(_coral_cxx_flags "${CMAKE_CXX_FLAGS}")
+
   if (MSVC)
-    # The project builds with C++20 (set above); keep the historical /W0 and the __cplusplus value
-    # that libraries such as nlohmann/json check.
-    set(CMAKE_CXX_FLAGS
-        "${CMAKE_CXX_FLAGS} /W0 /Zc:__cplusplus"
-        PARENT_SCOPE)
+    string(APPEND _coral_cxx_flags " /W0 /Zc:__cplusplus")
   else ()
-    set(CMAKE_CXX_FLAGS
-        "${CMAKE_CXX_FLAGS} -fstrict-aliasing -Wno-unknown-pragmas -Wno-unused-function -Wno-deprecated-declarations"
-        PARENT_SCOPE)
+    string(APPEND _coral_cxx_flags
+        " -fstrict-aliasing -Wno-unknown-pragmas -Wno-unused-function -Wno-deprecated-declarations")
     if (APPLE)
-      set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-nullability-extension" PARENT_SCOPE)
-      set(CMAKE_OBJCXX_FLAGS "${CMAKE_CXX_FLAGS}" PARENT_SCOPE)
+      string(APPEND _coral_cxx_flags " -Wno-nullability-extension")
     endif ()
   endif ()
 
   if (WIN32)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D_USE_MATH_DEFINES=1" PARENT_SCOPE)
+    string(APPEND _coral_cxx_flags " -D_USE_MATH_DEFINES=1")
+  endif ()
+
+  set(CMAKE_CXX_FLAGS "${_coral_cxx_flags}" PARENT_SCOPE)
+  if (APPLE)
+    set(CMAKE_OBJCXX_FLAGS "${_coral_cxx_flags}" PARENT_SCOPE)
   endif ()
 endfunction()
 
@@ -304,7 +306,7 @@ unset(_coralplayback_build_tests)
 # ==================================================================================================
 # The target is named `playback`, which is what the rest of Coral links; the artifact is named
 # `coral-playback` so the installed library is libcoral-playback.a or libcoral-playback.so.
-set(CORAL_PLAYBACK_TARGET playback)
+set(CORAL_PLAYBACK_TARGET coral-playback)
 set(CORAL_PLAYBACK_PUBLIC_HDR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 set(PUBLIC_HDRS
