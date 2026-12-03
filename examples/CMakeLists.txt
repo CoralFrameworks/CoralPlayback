@@ -76,7 +76,7 @@ endif ()
 if (APPLE)
   add_executable(video_player_demo video_player_demo.mm)
   target_link_libraries(video_player_demo PRIVATE
-      playback
+      coral-playback
       coral-graphics
       "-framework Cocoa"
       "-framework IOSurface"
@@ -92,7 +92,7 @@ elseif (WIN32 AND NOT ANDROID)
   # platforms share.
   add_executable(video_player_demo video_player_demo_win32.cpp)
   target_link_libraries(video_player_demo PRIVATE
-      playback
+      coral-playback
       coral-graphics)
   target_compile_definitions(video_player_demo PRIVATE CORAL_ASSETS_DIR="${CORAL_TEST_DATA_DIR}")
   if (MSVC)

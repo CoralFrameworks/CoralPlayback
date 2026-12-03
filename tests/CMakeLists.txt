@@ -67,9 +67,6 @@ add_executable(${TARGET}
     test_Xml.cpp
     test_SubtitleTracks.cpp
     test_SubtitleOverlayNode.cpp
-    test_DashLiveRefresh.cpp
-    test_DashManifestLoader.cpp
-    test_DashPeriodAppend.cpp
     test_MultiPeriodTimeline.cpp
     test_UpstreamAndSelection.cpp
     test_VideoEffectGraph.cpp
@@ -86,14 +83,16 @@ target_include_directories(${TARGET} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CORAL_SUBTITLE_SRC_DIR}
 )
-target_link_libraries(${TARGET} PRIVATE playback extractor muxer gtest)
+target_link_libraries(${TARGET} PRIVATE coral-playback extractor muxer gtest)
 if (TARGET media-source-hls)
   target_sources(${TARGET} PRIVATE test_HlsPlaylist.cpp test_HlsChunkCore.cpp)
   target_link_libraries(${TARGET} PRIVATE media-source-hls)
   target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/source/hls)
 endif ()
 if (TARGET media-source-dash)
-  target_sources(${TARGET} PRIVATE test_DashManifest.cpp test_DashChunkSource.cpp)
+  # These include the module's own headers, so they only exist when it does.
+  target_sources(${TARGET} PRIVATE test_DashManifest.cpp test_DashChunkSource.cpp
+      test_DashLiveRefresh.cpp test_DashManifestLoader.cpp test_DashPeriodAppend.cpp)
   target_link_libraries(${TARGET} PRIVATE media-source-dash)
 endif ()
 if (TARGET media-source-smoothstreaming)
