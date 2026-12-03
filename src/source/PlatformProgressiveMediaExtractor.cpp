@@ -16,7 +16,7 @@
 
 #include <coral/source/PlatformProgressiveMediaExtractor.h>
 
-#include <codec/MediaExtractor.h>
+#include <coral/codec/MediaExtractor.h>
 
 #include <minilog/log.h>
 

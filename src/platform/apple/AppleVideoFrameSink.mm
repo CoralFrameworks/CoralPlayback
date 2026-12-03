@@ -16,10 +16,10 @@
 
 #include "AppleVideoFrameSink.h"
 
-#include <codec/HardwareVideo.h>
-#include <effect/platform/apple/AppleIOSurfaceInputNode.h>
-#include <media/ColorInfo.h>
-#include <media/PixelBuffer.h>
+#include <coral/codec/HardwareVideo.h>
+#include <coral/effect/platform/apple/AppleIOSurfaceInputNode.h>
+#include <coral/media/ColorInfo.h>
+#include <coral/media/PixelBuffer.h>
 #include <minilog/log.h>
 
 #include <IOSurface/IOSurface.h>

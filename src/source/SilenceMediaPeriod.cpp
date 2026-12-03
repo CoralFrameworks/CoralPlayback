@@ -17,7 +17,7 @@
 #include <coral/source/SilenceMediaPeriod.h>
 #include <coral/source/SilenceSampleStream.h>
 
-#include <media/Types.h>
+#include <coral/media/Types.h>
 
 #include <algorithm>
 #include <vector>

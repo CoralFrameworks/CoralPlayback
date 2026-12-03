@@ -21,10 +21,10 @@
 #include <coral/source/PlatformProgressiveMediaExtractor.h>
 #include <coral/source/SinglePeriodTimeline.h>
 
-#include <extractor/DefaultExtractorsFactory.h>
+#include <coral/extractor/DefaultExtractorsFactory.h>
 
-#include <media/Definitions.h>
-#include <media/Types.h>
+#include <coral/media/Definitions.h>
+#include <coral/media/Types.h>
 
 #include <utility>
 

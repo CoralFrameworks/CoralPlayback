@@ -4,9 +4,9 @@
 #include <coral/playback/VideoFrameSink.h>
 #include <coral/playback/win32/Win32WindowSurface.h>
 
-#include <codec/HardwareVideo.h>
-#include <codec/MediaCodec.h>
-#include <media/PixelBuffer.h>
+#include <coral/codec/HardwareVideo.h>
+#include <coral/codec/MediaCodec.h>
+#include <coral/media/PixelBuffer.h>
 
 #include "WindowsMediaEngineExtension.h"
 #include "WindowsMediaEngineThread.h"

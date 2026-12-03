@@ -20,10 +20,10 @@
 #include <coral/source/ProgressiveMediaSource.h>
 #include <coral/upstream/DefaultAllocator.h>
 
-#include <datasource/DataSource.h>
-#include <extractor/DefaultExtractorInput.h>
+#include <coral/datasource/DataSource.h>
+#include <coral/extractor/DefaultExtractorInput.h>
 
-#include <media/Types.h>
+#include <coral/media/Types.h>
 
 #include <gtest/gtest.h>
 

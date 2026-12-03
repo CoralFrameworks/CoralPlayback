@@ -76,13 +76,13 @@
 #include <coral/playback/apple/AppleVideoInput.h>
 #include <coral/playback/apple/AppleVideoOutputNodeFactory.h>
 
-#include <codec/MediaMetadataRetriever.h>
+#include <coral/codec/MediaMetadataRetriever.h>
 
-#include <effect/EffectEngine.h>
+#include <coral/effect/EffectEngine.h>
 
-#include <graphics/Enums.h>
-#include <graphics/ImageCodec.h>
-#include <graphics/ImageInfo.h>
+#include <coral/graphics/Enums.h>
+#include <coral/graphics/ImageCodec.h>
+#include <coral/graphics/ImageInfo.h>
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>

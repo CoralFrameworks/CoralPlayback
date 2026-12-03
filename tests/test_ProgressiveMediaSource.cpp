@@ -25,9 +25,9 @@
 #include <coral/upstream/DefaultAllocator.h>
 #include <coral/upstream/DefaultBandwidthMeter.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
-#include <media/Types.h>
+#include <coral/media/Types.h>
 
 #include <gtest/gtest.h>
 

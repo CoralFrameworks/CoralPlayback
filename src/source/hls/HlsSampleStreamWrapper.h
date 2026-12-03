@@ -9,11 +9,11 @@
 
 #include "HlsChunkSource.h"
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 #include <coral/upstream/Loader.h>
 #include <coral/upstream/SlidingPercentile.h>
 
-#include <extractor/Extractor.h>
+#include <coral/extractor/Extractor.h>
 
 #include <cstdint>
 #include <functional>

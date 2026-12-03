@@ -17,7 +17,7 @@
 #ifndef CORAL_PLAYBACK_DETAILS_TRACE_UTIL_H
 #define CORAL_PLAYBACK_DETAILS_TRACE_UTIL_H
 
-#include <utils/Systrace.h>
+#include <coral/utils/Systrace.h>
 
 namespace coral {
 

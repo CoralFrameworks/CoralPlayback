@@ -24,8 +24,8 @@
 #include <coral/source/SampleStream.h>
 #include <coral/upstream/DefaultAllocator.h>
 
-#include <media/PacketBuffer.h>
-#include <media/Types.h>
+#include <coral/media/PacketBuffer.h>
+#include <coral/media/Types.h>
 
 #include <gtest/gtest.h>
 

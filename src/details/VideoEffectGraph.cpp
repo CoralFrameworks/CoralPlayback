@@ -19,13 +19,13 @@
 #include "SubtitleOverlayNode.h"
 #include "VideoLayoutPass.h"
 
-#include <extractor/text/CueGroup.h>
+#include <coral/extractor/text/CueGroup.h>
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectInputNode.h>
-#include <effect/EffectOutputNode.h>
-#include <effect/EffectPassNode.h>
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectInputNode.h>
+#include <coral/effect/EffectOutputNode.h>
+#include <coral/effect/EffectPassNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
 #include <algorithm>
 #include <utility>

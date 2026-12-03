@@ -28,7 +28,7 @@
 #define NOMINMAX
 #endif
 
-#include <media/PixelBufferHandle.h>
+#include <coral/media/PixelBufferHandle.h>
 
 #include <mfapi.h>
 #include <mferror.h>

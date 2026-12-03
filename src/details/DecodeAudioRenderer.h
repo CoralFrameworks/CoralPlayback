@@ -27,8 +27,8 @@
 #include <coral/audio/AudioOutputSink.h>
 #include <coral/source/FormatHolder.h>
 
-#include <codec/MediaCodec.h>
-#include <media/PacketBuffer.h>
+#include <coral/codec/MediaCodec.h>
+#include <coral/media/PacketBuffer.h>
 
 #include <memory>
 

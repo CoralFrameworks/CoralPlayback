@@ -20,8 +20,8 @@
 
 #include "AppleVideoFrameSink.h"
 
-#include <effect/VideoFrameInputNode.h>
-#include <effect/platform/apple/AppleIOSurfaceInputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
+#include <coral/effect/platform/apple/AppleIOSurfaceInputNode.h>
 
 #include <utility>
 

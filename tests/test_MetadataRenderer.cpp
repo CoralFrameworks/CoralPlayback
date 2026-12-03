@@ -23,12 +23,12 @@
 #include <coral/source/FormatHolder.h>
 #include <coral/source/SampleStream.h>
 
-#include <media/Buffer.h>
-#include <media/Format.h>
-#include <media/Metadata.h>
-#include <media/MetadataEntries.h>
-#include <media/PacketBuffer.h>
-#include <media/Types.h>
+#include <coral/media/Buffer.h>
+#include <coral/media/Format.h>
+#include <coral/media/Metadata.h>
+#include <coral/media/MetadataEntries.h>
+#include <coral/media/PacketBuffer.h>
+#include <coral/media/Types.h>
 
 #include <gtest/gtest.h>
 

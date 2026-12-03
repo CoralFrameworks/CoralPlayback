@@ -7,10 +7,10 @@
 #include <coral/source/hls/HlsTimestampAdjusterProvider.h>
 #include "source/hls/HlsVariantGrouping.h"
 #include <coral/source/MediaItem.h>
-#include <datasource/DataSource.h>
-#include <media/CryptoDecryptor.h>
+#include <coral/datasource/DataSource.h>
+#include <coral/media/CryptoDecryptor.h>
 
-#include <media/CryptoInfo.h>
+#include <coral/media/CryptoInfo.h>
 
 #include <gtest/gtest.h>
 

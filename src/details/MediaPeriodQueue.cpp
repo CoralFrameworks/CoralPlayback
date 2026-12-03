@@ -15,7 +15,7 @@
  */
 #include "MediaPeriodQueue.h"
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 #include <cassert>
 

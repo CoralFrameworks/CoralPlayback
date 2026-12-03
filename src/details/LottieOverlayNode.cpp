@@ -16,18 +16,18 @@
 
 #include "LottieOverlayNode.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectPassNode.h>
-#include <effect/EffectShader.h>
-#include <effect/EffectTexture.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectPassNode.h>
+#include <coral/effect/EffectShader.h>
+#include <coral/effect/EffectTexture.h>
 
-#include <lottie/Lottie.h>
+#include <coral/lottie/Lottie.h>
 
-#include <graphics/Pixmap.h>
-#include <graphics/Surface.h>
+#include <coral/graphics/Pixmap.h>
+#include <coral/graphics/Surface.h>
 
-#include <geometry/Color.h>
-#include <geometry/Rect.h>
+#include <coral/geometry/Color.h>
+#include <coral/geometry/Rect.h>
 
 #include <algorithm>
 #include <cmath>

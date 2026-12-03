@@ -19,14 +19,14 @@
 
 #include "BaseRenderer.h"
 
-#include <extractor/text/CueGroup.h>
-#include <extractor/text/CueTimeline.h>
-#include <extractor/text/CuesWithTiming.h>
-#include <extractor/text/SubtitleParser.h>
+#include <coral/extractor/text/CueGroup.h>
+#include <coral/extractor/text/CueTimeline.h>
+#include <coral/extractor/text/CuesWithTiming.h>
+#include <coral/extractor/text/SubtitleParser.h>
 
 #include <coral/playback/TextOutput.h>
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 #include <functional>
 #include <memory>

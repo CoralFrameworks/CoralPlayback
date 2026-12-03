@@ -18,7 +18,7 @@
 
 #include <coral/playback/apple/AppleIOSurface.h>
 
-#include <effect/platform/apple/AppleIOSurfaceOutputNode.h>
+#include <coral/effect/platform/apple/AppleIOSurfaceOutputNode.h>
 
 #include <memory>
 #include <utility>

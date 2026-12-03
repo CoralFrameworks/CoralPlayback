@@ -20,7 +20,7 @@
 
 #include <coral/playback/win32/Win32WindowSurface.h>
 
-#include <effect/platform/win/WindowsSwapChainOutputNode.h>
+#include <coral/effect/platform/win/WindowsSwapChainOutputNode.h>
 
 namespace coral {
 

@@ -17,9 +17,9 @@
 #ifndef CORAL_PLAYBACK_DETAILS_VIDEO_EFFECT_GRAPH_H
 #define CORAL_PLAYBACK_DETAILS_VIDEO_EFFECT_GRAPH_H
 
-#include <effect/EffectOutputNode.h>
-#include <effect/EffectTypes.h>
-#include <effect/PixelBufferView.h>
+#include <coral/effect/EffectOutputNode.h>
+#include <coral/effect/EffectTypes.h>
+#include <coral/effect/PixelBufferView.h>
 
 #include "LottieOverlayNode.h"
 

@@ -18,7 +18,7 @@
 
 #include <minilog/log.h>
 
-#include <media/Types.h>
+#include <coral/media/Types.h>
 
 namespace coral {
 

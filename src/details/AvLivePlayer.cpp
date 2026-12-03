@@ -24,15 +24,15 @@
 #include "TextRenderer.h"
 #include "VideoEffectGraph.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/NullOutputNode.h>
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/NullOutputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
 #include <coral/playback/VideoFrameSink.h>
 #include <coral/playback/VideoOutput.h>
 
-#include <extractor/text/DefaultSubtitleParserFactory.h>
-#include <extractor/text/SubtitleParser.h>
+#include <coral/extractor/text/DefaultSubtitleParserFactory.h>
+#include <coral/extractor/text/SubtitleParser.h>
 
 #include <fstream>
 #include <iterator>
@@ -43,11 +43,11 @@
 #include <coral/selection/DefaultParameters.h>
 #include <coral/selection/DefaultTrackSelector.h>
 
-#include <media/MetadataEntries.h>
+#include <coral/media/MetadataEntries.h>
 #include <coral/selection/MappingTrackSelector.h>
 #include <coral/selection/SelectionCapabilities.h>
 #include <coral/selection/SelectionOverride.h>
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 #include <coral/upstream/DefaultBandwidthMeter.h>
 
 #include <minilog/log.h>

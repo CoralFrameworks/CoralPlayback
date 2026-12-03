@@ -8,7 +8,7 @@
 #include <coral/selection/TrackGroup.h>
 #include <coral/source/chunk/ChunkMediaPeriod.h>
 
-#include <media/Format.h>
+#include <coral/media/Format.h>
 #include <coral/source/hls/HlsPlaylist.h>
 
 #include <coral/source/dash/DashChunkSource.h>

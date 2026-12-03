@@ -15,8 +15,8 @@
  */
 #include <coral/source/SilenceSampleStream.h>
 
-#include <media/Utilities.h>
-#include <media/Types.h>
+#include <coral/media/Utilities.h>
+#include <coral/media/Types.h>
 
 namespace coral {
 

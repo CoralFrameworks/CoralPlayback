@@ -23,14 +23,14 @@
 #include <coral/source/FormatHolder.h>
 #include <coral/source/SampleStream.h>
 
-#include <extractor/text/Cue.h>
-#include <extractor/text/CueGroup.h>
+#include <coral/extractor/text/Cue.h>
+#include <coral/extractor/text/CueGroup.h>
 
-#include <media/Definitions.h>
-#include <media/Format.h>
-#include <media/PacketBuffer.h>
-#include <media/Buffer.h>
-#include <media/Types.h>
+#include <coral/media/Definitions.h>
+#include <coral/media/Format.h>
+#include <coral/media/PacketBuffer.h>
+#include <coral/media/Buffer.h>
+#include <coral/media/Types.h>
 
 #include <coral/playback/LivePlayer.h>
 

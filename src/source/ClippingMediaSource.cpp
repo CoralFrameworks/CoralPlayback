@@ -15,7 +15,7 @@
  */
 #include <coral/source/ClippingMediaSource.h>
 
-#include <media/Definitions.h>
+#include <coral/media/Definitions.h>
 
 namespace coral {
 

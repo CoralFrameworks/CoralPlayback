@@ -17,12 +17,12 @@
 #ifndef CORAL_PLAYBACK_DETAILS_SUBTITLE_OVERLAY_NODE_H
 #define CORAL_PLAYBACK_DETAILS_SUBTITLE_OVERLAY_NODE_H
 
-#include <extractor/text/CueGroup.h>
+#include <coral/extractor/text/CueGroup.h>
 
-#include <subtitle/SubtitleRenderer.h>
-#include <subtitle/SubtitleStyle.h>
+#include <coral/subtitle/SubtitleRenderer.h>
+#include <coral/subtitle/SubtitleStyle.h>
 
-#include <effect/EffectTypes.h>
+#include <coral/effect/EffectTypes.h>
 
 #include <cstdint>
 #include <memory>

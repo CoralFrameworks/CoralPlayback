@@ -22,7 +22,7 @@
 #include <coral/drm/DrmSessionManagerProvider.h>
 #include <coral/source/hls/HlsPlaylist.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <atomic>
 #include <memory>

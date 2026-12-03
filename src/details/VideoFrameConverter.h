@@ -17,7 +17,7 @@
 #ifndef CORAL_PLAYBACK_DETAILS_VIDEO_FRAME_CONVERTER_H
 #define CORAL_PLAYBACK_DETAILS_VIDEO_FRAME_CONVERTER_H
 
-#include <effect/VideoFrameInputNode.h>
+#include <coral/effect/VideoFrameInputNode.h>
 
 #include <cstdint>
 #include <memory>

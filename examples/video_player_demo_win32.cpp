@@ -127,15 +127,15 @@
 #include <coral/playback/win32/WindowsVideoInput.h>
 #include <coral/playback/win32/WindowsVideoOutputNodeFactory.h>
 
-#include <codec/MediaMetadataRetriever.h>
+#include <coral/codec/MediaMetadataRetriever.h>
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectFrame.h>
-#include <effect/ReadbackOutputNode.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectFrame.h>
+#include <coral/effect/ReadbackOutputNode.h>
 
-#include <graphics/Enums.h>
-#include <graphics/ImageCodec.h>
-#include <graphics/ImageInfo.h>
+#include <coral/graphics/Enums.h>
+#include <coral/graphics/ImageCodec.h>
+#include <coral/graphics/ImageInfo.h>
 
 
 #include <algorithm>

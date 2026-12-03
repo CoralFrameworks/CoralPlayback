@@ -77,8 +77,7 @@ if (APPLE)
   add_executable(video_player_demo video_player_demo.mm)
   target_link_libraries(video_player_demo PRIVATE
       playback
-      effect
-      graphics
+      coral-graphics
       "-framework Cocoa"
       "-framework IOSurface"
       "-framework QuartzCore")
@@ -94,8 +93,7 @@ elseif (WIN32 AND NOT ANDROID)
   add_executable(video_player_demo video_player_demo_win32.cpp)
   target_link_libraries(video_player_demo PRIVATE
       playback
-      effect
-      graphics)
+      coral-graphics)
   target_compile_definitions(video_player_demo PRIVATE CORAL_ASSETS_DIR="${CORAL_TEST_DATA_DIR}")
   if (MSVC)
     target_compile_options(video_player_demo PRIVATE /W3)

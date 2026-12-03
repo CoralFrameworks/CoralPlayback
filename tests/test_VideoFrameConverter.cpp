@@ -16,7 +16,7 @@
 
 #include "details/VideoFrameConverter.h"
 
-#include <media/PixelBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <gtest/gtest.h>
 

@@ -16,7 +16,7 @@
 
 #include "AndroidVideoFrameSink.h"
 
-#include <media/PixelBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 namespace coral {
 

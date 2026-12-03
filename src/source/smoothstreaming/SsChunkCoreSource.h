@@ -5,7 +5,7 @@
 #include <coral/source/chunk/ChunkSource.h>
 #include <coral/source/hls/HlsPlaylist.h>
 
-#include <datasource/DataSource.h>
+#include <coral/datasource/DataSource.h>
 
 #include <condition_variable>
 #include <cstdint>

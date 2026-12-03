@@ -16,7 +16,7 @@
 
 #include <coral/playback/ChapterThumbnailProvider.h>
 
-#include <media/PixelBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <gtest/gtest.h>
 

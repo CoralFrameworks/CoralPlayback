@@ -18,12 +18,12 @@
 #include "TraceUtil.h"
 
 #include <coral/audio/AudioTypes.h>
-#include <core/time/SystemClock.h>
+#include <coral/core/time/SystemClock.h>
 
-#include <codec/MediaCodecFactory.h>
-#include <media/Utilities.h>
+#include <coral/codec/MediaCodecFactory.h>
+#include <coral/media/Utilities.h>
 #include <minilog/log.h>
-#include <utils/api_level.h>
+#include <coral/utils/api_level.h>
 
 #include <optional>
 

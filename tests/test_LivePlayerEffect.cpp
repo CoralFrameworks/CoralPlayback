@@ -19,7 +19,7 @@
 #include <coral/playback/win32/Win32WindowSurface.h>
 #include <coral/playback/win32/WindowsVideoOutputNodeFactory.h>
 
-#include <effect/EffectEngine.h>
+#include <coral/effect/EffectEngine.h>
 
 #include <gtest/gtest.h>
 

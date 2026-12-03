@@ -27,14 +27,14 @@
 #include <coral/playback/TextOutput.h>
 #include <coral/selection/TrackSelector.h>
 
-#include <extractor/text/CueTimeline.h>
+#include <coral/extractor/text/CueTimeline.h>
 #include <coral/source/MediaPeriod.h>
 #include <coral/source/MediaSourceFactory.h>
-#include <core/task/CountDownLatch.h>
-#include <core/task/Mutex.h>
+#include <coral/core/task/CountDownLatch.h>
+#include <coral/core/task/Mutex.h>
 
-#include <core/event/EventHandler.h>
-#include <core/event/EventThread.h>
+#include <coral/core/event/EventHandler.h>
+#include <coral/core/event/EventThread.h>
 
 #include "MediaPeriodQueue.h"
 

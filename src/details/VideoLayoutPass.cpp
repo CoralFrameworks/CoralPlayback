@@ -16,9 +16,9 @@
 
 #include "VideoLayoutPass.h"
 
-#include <effect/EffectEngine.h>
-#include <effect/EffectPassNode.h>
-#include <effect/EffectShader.h>
+#include <coral/effect/EffectEngine.h>
+#include <coral/effect/EffectPassNode.h>
+#include <coral/effect/EffectShader.h>
 
 #include <algorithm>
 #include <cmath>

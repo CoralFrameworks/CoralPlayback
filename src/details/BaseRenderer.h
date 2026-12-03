@@ -20,7 +20,7 @@
 #include <coral/playback/Renderer.h>
 
 #include <coral/selection/SelectionCapabilities.h>
-#include <media/Format.h>
+#include <coral/media/Format.h>
 
 namespace coral {
 

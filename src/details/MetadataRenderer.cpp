@@ -16,7 +16,7 @@
 
 #include "MetadataRenderer.h"
 
-#include <media/PacketBuffer.h>
+#include <coral/media/PacketBuffer.h>
 
 #include <utility>
 

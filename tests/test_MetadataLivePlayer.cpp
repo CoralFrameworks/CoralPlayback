@@ -28,12 +28,12 @@
 
 #include "TestMedia.h"
 
-#include <media/Definitions.h>
-#include <media/Format.h>
-#include <media/Metadata.h>
-#include <media/MetadataEntries.h>
-#include <media/PacketBuffer.h>
-#include <media/Types.h>
+#include <coral/media/Definitions.h>
+#include <coral/media/Format.h>
+#include <coral/media/Metadata.h>
+#include <coral/media/MetadataEntries.h>
+#include <coral/media/PacketBuffer.h>
+#include <coral/media/Types.h>
 
 #include "details/AvLivePlayer.h"
 #include "details/MetadataRenderer.h"

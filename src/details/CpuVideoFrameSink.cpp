@@ -16,8 +16,8 @@
 
 #include "CpuVideoFrameSink.h"
 
-#include <media/Format.h>
-#include <media/PixelBuffer.h>
+#include <coral/media/Format.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <utility>
 

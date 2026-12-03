@@ -20,9 +20,9 @@
 
 #include <coral/playback/win32/Win32TextureSurface.h>
 
-#include <backend/Device.h>
-#include <backend/Handles.h>
-#include <effect/platform/win/WindowsD3D11EncoderOutputNode.h>
+#include <coral/backend/Device.h>
+#include <coral/backend/Handles.h>
+#include <coral/effect/platform/win/WindowsD3D11EncoderOutputNode.h>
 
 #include <d3d11.h>
 #include <dxgi1_2.h>

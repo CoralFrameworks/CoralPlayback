@@ -17,7 +17,7 @@
 #include <coral/source/chunk/MultiStreamChunkMediaPeriod.h>
 #include <coral/selection/TrackGroup.h>
 
-#include <media/Format.h>
+#include <coral/media/Format.h>
 
 #include <algorithm>
 #include <atomic>
