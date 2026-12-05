@@ -28,6 +28,8 @@
 #define NOMINMAX
 #endif
 
+#include "details/CpuBgraPixelBufferStorage.h"
+
 #include <coral/media/PixelBufferHandle.h>
 
 #include <mfapi.h>
@@ -51,55 +53,6 @@ namespace coral {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-
-/** A CPU BGRA frame that owns its pixels and exposes the PixelBufferStorage contract. */
-class BgraPixelBufferStorage final : public PixelBufferStorage {
-public:
-  BgraPixelBufferStorage(const uint32_t width, const uint32_t height, std::vector<uint8_t> pixels,
-                         const int64_t timeUs)
-      : mPixels(std::move(pixels)) {
-    mInfo.width = static_cast<int>(width);
-    mInfo.height = static_cast<int>(height);
-    mInfo.format = PixelFormat::kFormatBGRA;
-    mInfo.storage = PixelBufferStorageType::Cpu;
-    mInfo.capabilities = PixelBufferStorageCapability::CpuRead |
-                         PixelBufferStorageCapability::CpuWrite;
-    mInfo.timeUs = timeUs;
-    mColor.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
-    mColor.colorRange = ColorInfo::RangeType::kRangeLimited;
-    mColor.colorTransfer = ColorInfo::TransferType::kTransferSDR;
-    mInfo.color = mColor;
-  }
-
-  const PixelBufferInfo& info() const override {
-    return mInfo;
-  }
-
-  bool lock(const PixelBufferLockMode mode, PixelBufferPlane* planes,
-            uint32_t* planeCount) override {
-    static_cast<void>(mode);
-    if (planes == nullptr || planeCount == nullptr || mPixels.empty()) {
-      return false;
-    }
-    planes[0].data = mPixels.data();
-    planes[0].rowBytes = mInfo.width * 4;
-    planes[0].width = mInfo.width;
-    planes[0].height = mInfo.height;
-    *planeCount = 1;
-    return true;
-  }
-
-  void unlock() override {
-  }
-
-  void release() override {
-  }
-
-private:
-  std::vector<uint8_t> mPixels;
-  PixelBufferInfo mInfo;
-  ColorInfo mColor;
-};
 
 std::wstring utf8ToWide(const std::string& value) {
   if (value.empty()) {
@@ -282,7 +235,7 @@ struct WindowsThumbnailProvider::State {
       }
     }
     buffer->Unlock();
-    thumbnail.frame = PixelBuffer::create(std::make_shared<BgraPixelBufferStorage>(
+    thumbnail.frame = PixelBuffer::create(std::make_shared<CpuBgraPixelBufferStorage>(
       targetWidth, targetHeight, std::move(pixels), positionUs));
     return thumbnail;
   }

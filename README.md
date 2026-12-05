@@ -157,6 +157,28 @@ If GoogleTest is missing, the configure does not stop: it prints a warning and b
 without the tests, so an incomplete IDE checkout can still be used. Use `-DCORAL_BUILD_TESTS=OFF` in
 the CLion CMake profile when the tests are not wanted at all.
 
+## Thumbnails
+
+`ThumbnailProvider::create(url, maxWidth, maxHeight)` is the portable entry point for a seek-preview
+thumbnail. On Windows it is backed by the Media Foundation source reader and on macOS/iOS by
+AVFoundation's `AVAssetImageGenerator`; the caller includes no platform header and has no
+`#if defined(_WIN32)` branch. The platform provider answers files its decoder handles.
+
+The fallback is FFmpeg. When the CoralMedia checkout this repository links was configured with
+`-DCORAL_SUPPORTS_FFMPEG=ON`, its `ffcodec` module and the prebuilt FFmpeg package are part of the
+`coral-media` library, and CoralPlayback compiles `FfmpegThumbnailProvider` against them and composes
+it with the platform provider through `FallbackThumbnailProvider`: a container, codec or file the
+platform cannot decode is answered by FFmpeg instead. A CoralMedia without FFmpeg gets the empty
+implementation of `FfmpegThumbnailProvider`; on a host that also has no platform service the factory
+returns `NullThumbnailProvider`, which completes each request without a frame. The callback therefore
+always runs, and a host can install the returned provider directly or wrap it in
+`CachingThumbnailProvider`.
+
+```cmake
+# The FFmpeg fallback, when the CoralMedia tree has the prebuilt package under third_party/ffmpeg.
+cmake -S . -B build -DCORAL_SUPPORTS_FFMPEG=ON
+```
+
 ## macOS
 
 The playback core is portable; the pieces that differ are the output node, the audio stream and the

@@ -315,11 +315,14 @@ set(PUBLIC_HDRS
     include/coral/playback/Chapters.h
     include/coral/playback/DefaultMediaClock.h
     include/coral/playback/DiskThumbnailProvider.h
+    include/coral/playback/FallbackThumbnailProvider.h
+    include/coral/playback/FfmpegThumbnailProvider.h
     include/coral/playback/LivePlayer.h
     include/coral/playback/LoadControl.h
     include/coral/playback/MediaClock.h
     include/coral/playback/LottieOverlay.h
     include/coral/playback/MetadataOutput.h
+    include/coral/playback/NullThumbnailProvider.h
     include/coral/playback/PlaybackInfo.h
     include/coral/playback/Parameters.h
     include/coral/playback/Player.h
@@ -446,6 +449,7 @@ set(SRCS
     src/details/BaseRenderer.cpp
     src/details/BaseRenderer.h
     src/details/ChapterThumbnailProvider.cpp
+    src/details/CpuBgraPixelBufferStorage.h
     src/details/CpuVideoFrameSink.cpp
     src/details/CpuVideoFrameSink.h
     src/details/DecodeAudioRenderer.cpp
@@ -458,10 +462,14 @@ set(SRCS
     src/details/DefaultLoadControl.cpp
     src/details/DiskThumbnailProvider.cpp
     src/details/DefaultLoadControl.h
+    src/details/FallbackThumbnailProvider.cpp
+    src/details/FfmpegThumbnailProvider.cpp
+    src/details/NullThumbnailProvider.cpp
     src/details/SubtitleOverlayNode.cpp
     src/details/SubtitleOverlayNode.h
     src/details/TextRenderer.cpp
     src/details/ThumbnailCache.cpp
+    src/details/ThumbnailProviderFactory.cpp
     src/details/TextRenderer.h
     src/details/VideoLayoutPass.cpp
     src/details/VideoLayoutPass.h
@@ -607,6 +615,27 @@ endif ()
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC coral-subtitle)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE minilog)
 target_link_libraries(${CORAL_PLAYBACK_TARGET} PRIVATE yuv)
+
+# ==================================================================================================
+# FFmpeg thumbnail fallback
+# ==================================================================================================
+# CoralMedia creates its `ffcodec` target (and loads the FFmpeg package) only when its
+# CORAL_SUPPORTS_FFMPEG switch is on, so the target itself is the answer to "does the CoralMedia this
+# repository links carry FFmpeg". The thumbnail fallback is compiled against that module, so a build
+# whose CoralMedia has no FFmpeg compiles the empty branch of FfmpegThumbnailProvider instead of failing
+# to compile or link; CoralPlayback cannot disagree with the CoralMedia instance it links.
+#
+# The ffcodec objects are already merged into coral-media, and their usage requirements (the FFmpeg
+# include directories and link libraries) reach coral-media's consumers; CoralPlayback must not link
+# the object library itself, because its objects would then be archived twice.
+set(CORAL_PLAYBACK_HAS_FFMPEG OFF)
+if (TARGET ffcodec)
+  set(CORAL_PLAYBACK_HAS_FFMPEG ON)
+  target_compile_definitions(${CORAL_PLAYBACK_TARGET} PRIVATE CORAL_PLAYBACK_HAS_FFMPEG=1)
+  message(STATUS "CoralPlayback: FFmpeg thumbnail fallback enabled")
+else ()
+  message(STATUS "CoralPlayback: FFmpeg thumbnail fallback disabled (the linked CoralMedia has no ffcodec)")
+endif ()
 
 if (WIN32 AND NOT ANDROID)
   target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect_win)

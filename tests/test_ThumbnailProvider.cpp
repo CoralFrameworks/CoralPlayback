@@ -14,16 +14,30 @@
  * limitations under the License.
  */
 
+#include <coral/playback/FallbackThumbnailProvider.h>
+#include <coral/playback/FfmpegThumbnailProvider.h>
 #include <coral/playback/LivePlayer.h>
+#include <coral/playback/NullThumbnailProvider.h>
 #include <coral/playback/Thumbnail.h>
+
+#include <coral/media/PixelBuffer.h>
 
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <future>
 #include <memory>
+#include <string>
 
 namespace coral {
 namespace {
+
+std::shared_ptr<PixelBuffer> makeFrame() {
+  auto pixels = std::make_shared<I420PixelBuffer>(4, 4);
+  return PixelBuffer::fromAVPixelBuffer(pixels);
+}
 
 class FakeThumbnailProvider final : public ThumbnailProvider {
 public:
@@ -56,6 +70,28 @@ public:
   std::atomic<int> cancelled{0};
 };
 
+/** A provider that produces a frame, used as the fallback in the fallback tests. */
+class FrameThumbnailProvider final : public ThumbnailProvider {
+public:
+  explicit FrameThumbnailProvider(std::shared_ptr<PixelBuffer> frame) : mFrame(std::move(frame)) {
+  }
+
+  void requestThumbnail(const int64_t positionUs, Callback callback) override {
+    requests.fetch_add(1, std::memory_order_acq_rel);
+    if (callback) {
+      Thumbnail thumbnail;
+      thumbnail.positionUs = positionUs;
+      thumbnail.frame = mFrame;
+      callback(std::move(thumbnail));
+    }
+  }
+
+  std::atomic<int> requests{0};
+
+private:
+  std::shared_ptr<PixelBuffer> mFrame;
+};
+
 TEST(ThumbnailProviderTest, ForwardsRequestsAndCancelsOnRelease) {
   const std::string path = std::string(CORAL_ASSETS_DIR) + "/video/video720p_5s.mp4";
   auto player = LivePlayer::create(path);
@@ -82,6 +118,148 @@ TEST(ThumbnailProviderTest, ForwardsRequestsAndCancelsOnRelease) {
 
   player->release();
   EXPECT_GE(provider->cancelled.load(std::memory_order_acquire), 1);
+}
+
+TEST(ThumbnailProviderTest, RejectsInvalidArguments) {
+  EXPECT_EQ(ThumbnailProvider::create(""), nullptr);
+  EXPECT_EQ(ThumbnailProvider::create("video.mp4", 0, 90), nullptr);
+  EXPECT_EQ(ThumbnailProvider::create("video.mp4", 320, 0), nullptr);
+}
+
+TEST(ThumbnailProviderTest, CreatesAProviderForTheFixture) {
+  const std::string path = std::string(CORAL_ASSETS_DIR) + "/video/video720p_5s.mp4";
+  if (!std::filesystem::exists(path)) {
+    GTEST_SKIP() << "The video fixture is not in this checkout";
+  }
+  auto provider = ThumbnailProvider::create(path, 160, 90);
+  ASSERT_NE(provider, nullptr);
+
+  auto promise = std::make_shared<std::promise<Thumbnail>>();
+  auto future = promise->get_future();
+  provider->requestThumbnail(1'000'000, [promise](Thumbnail thumbnail) {
+    promise->set_value(std::move(thumbnail));
+  });
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  const auto thumbnail = future.get();
+  EXPECT_EQ(thumbnail.positionUs, 1'000'000);
+
+#if defined(_WIN32) || defined(__APPLE__)
+  // Both platform services decode the H.264 MP4 fixture, so the platform provider answers even when
+  // the FFmpeg fallback is compiled in.
+  ASSERT_NE(thumbnail.frame, nullptr);
+#else
+  EXPECT_EQ(thumbnail.frame != nullptr, FfmpegThumbnailProvider::isAvailable());
+#endif
+  if (thumbnail.frame != nullptr) {
+    EXPECT_GT(thumbnail.frame->width(), 0);
+    EXPECT_GT(thumbnail.frame->height(), 0);
+    EXPECT_LE(thumbnail.frame->width(), 160);
+    EXPECT_LE(thumbnail.frame->height(), 90);
+  }
+}
+
+TEST(NullThumbnailProviderTest, CompletesTheRequestWithoutAFrame) {
+  auto provider = NullThumbnailProvider::create();
+  ASSERT_NE(provider, nullptr);
+
+  int callbacks = 0;
+  int64_t positionUs = -1;
+  bool hasFrame = true;
+  provider->requestThumbnail(700'000, [&](Thumbnail thumbnail) {
+    ++callbacks;
+    positionUs = thumbnail.positionUs;
+    hasFrame = thumbnail.frame != nullptr;
+  });
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_EQ(positionUs, 700'000);
+  EXPECT_FALSE(hasFrame);
+}
+
+TEST(FallbackThumbnailProviderTest, RequestsTheFallbackWhenThePrimaryHasNoFrame) {
+  auto primary = std::make_shared<FakeThumbnailProvider>();
+  auto fallback = std::make_shared<FrameThumbnailProvider>(makeFrame());
+  auto provider = FallbackThumbnailProvider::create(primary, fallback);
+  ASSERT_NE(provider, nullptr);
+
+  Thumbnail received;
+  provider->requestThumbnail(1'500'000, [&](Thumbnail thumbnail) {
+    received = std::move(thumbnail);
+  });
+  EXPECT_EQ(primary->requested.load(std::memory_order_acquire), 1'500'000);
+  EXPECT_EQ(fallback->requests.load(std::memory_order_acquire), 1);
+  ASSERT_NE(received.frame, nullptr);
+  EXPECT_EQ(received.positionUs, 1'500'000);
+}
+
+TEST(FallbackThumbnailProviderTest, KeepsThePrimaryFrame) {
+  auto primary = std::make_shared<FrameThumbnailProvider>(makeFrame());
+  auto fallback = std::make_shared<FakeThumbnailProvider>();
+  auto provider = FallbackThumbnailProvider::create(primary, fallback);
+  ASSERT_NE(provider, nullptr);
+
+  Thumbnail received;
+  provider->requestThumbnail(2'000'000, [&](Thumbnail thumbnail) {
+    received = std::move(thumbnail);
+  });
+  EXPECT_EQ(primary->requests.load(std::memory_order_acquire), 1);
+  EXPECT_EQ(fallback->requested.load(std::memory_order_acquire), 0);
+  ASSERT_NE(received.frame, nullptr);
+  EXPECT_EQ(received.positionUs, 2'000'000);
+}
+
+TEST(FallbackThumbnailProviderTest, StopsAskingThePrimaryAfterItHasNoFrame) {
+  auto primary = std::make_shared<FakeThumbnailProvider>();
+  auto fallback = std::make_shared<FrameThumbnailProvider>(makeFrame());
+  auto provider = FallbackThumbnailProvider::create(primary, fallback);
+  ASSERT_NE(provider, nullptr);
+
+  provider->requestThumbnail(1'000'000, [](Thumbnail) {});
+  provider->requestThumbnail(2'000'000, [](Thumbnail) {});
+  // The first request detected that the primary cannot read this media; the second went straight to
+  // the fallback and did not touch the primary again.
+  EXPECT_EQ(primary->requested.load(std::memory_order_acquire), 1'000'000);
+  EXPECT_EQ(fallback->requests.load(std::memory_order_acquire), 2);
+}
+
+TEST(FallbackThumbnailProviderTest, CollapsesToTheOnlyProvider) {
+  auto primary = std::make_shared<FakeThumbnailProvider>();
+  auto fallback = std::make_shared<FrameThumbnailProvider>(makeFrame());
+  EXPECT_EQ(FallbackThumbnailProvider::create(nullptr, fallback), fallback);
+  EXPECT_EQ(FallbackThumbnailProvider::create(primary, nullptr), primary);
+  EXPECT_EQ(FallbackThumbnailProvider::create(nullptr, nullptr), nullptr);
+}
+
+TEST(FfmpegThumbnailProviderTest, DecodesAFrameAtTheRequestedTime) {
+  if (!FfmpegThumbnailProvider::isAvailable()) {
+    GTEST_SKIP() << "This build has no FFmpeg fallback";
+  }
+  const std::string path = std::string(CORAL_ASSETS_DIR) + "/video/video720p_5s.mp4";
+  if (!std::filesystem::exists(path)) {
+    GTEST_SKIP() << "The video fixture is not in this checkout";
+  }
+  auto provider = FfmpegThumbnailProvider::create(path, 160, 90);
+  ASSERT_NE(provider, nullptr);
+
+  auto promise = std::make_shared<std::promise<Thumbnail>>();
+  auto future = promise->get_future();
+  provider->requestThumbnail(1'000'000, [promise](Thumbnail thumbnail) {
+    promise->set_value(std::move(thumbnail));
+  });
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  const auto thumbnail = future.get();
+  ASSERT_NE(thumbnail.frame, nullptr);
+  EXPECT_EQ(thumbnail.positionUs, 1'000'000);
+  EXPECT_GT(thumbnail.frame->width(), 0);
+  EXPECT_GT(thumbnail.frame->height(), 0);
+  EXPECT_LE(thumbnail.frame->width(), 160);
+  EXPECT_LE(thumbnail.frame->height(), 90);
+
+  PixelBufferPlane plane;
+  uint32_t planeCount = 0;
+  ASSERT_TRUE(thumbnail.frame->lock(PixelBufferLockMode::Read, &plane, &planeCount));
+  EXPECT_EQ(planeCount, 1u);
+  EXPECT_GE(plane.rowBytes, thumbnail.frame->width() * 4);
+  thumbnail.frame->unlock();
 }
 
 } // namespace

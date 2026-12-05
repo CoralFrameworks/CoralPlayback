@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace coral {
 
@@ -49,6 +50,28 @@ struct Thumbnail {
 class ThumbnailProvider {
 public:
   using Callback = std::function<void(Thumbnail)>;
+
+  /**
+   * Creates the provider a host uses for one media file, without a platform branch.
+   *
+   * <p>On Windows the result is backed by the Media Foundation source reader, and on Apple platforms by
+   * AVFoundation's {@code AVAssetImageGenerator}. When the CoralMedia checkout that CoralPlayback links
+   * was configured with {@code -DCORAL_SUPPORTS_FFMPEG=ON}, the platform provider is composed with an
+   * FFmpeg fallback: a request the platform cannot decode (an unsupported container, codec or file) is
+   * answered by FFmpeg instead. A build with neither a platform service nor FFmpeg gets a null-object
+   * provider that completes requests without a frame, so a caller never has to test the result for
+   * null before requesting.
+   *
+   * <p>This is the entry point an application should use; it must not include a platform header or
+   * branch on {@code _WIN32}/{@code __APPLE__} to create a provider.
+   *
+   * @param url The media location: a local path or a URL FFmpeg/the platform can open.
+   * @param maxWidth The maximum width of the decoded frame, in pixels. Must not be zero.
+   * @param maxHeight The maximum height of the decoded frame, in pixels. Must not be zero.
+   * @return A provider, or null when @p url is empty or a dimension is zero.
+   */
+  static std::shared_ptr<ThumbnailProvider>
+  create(const std::string& url, uint32_t maxWidth = 320, uint32_t maxHeight = 180);
 
   virtual ~ThumbnailProvider() = default;
 

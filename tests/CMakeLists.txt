@@ -87,7 +87,9 @@ target_link_libraries(${TARGET} PRIVATE coral-playback extractor muxer gtest)
 if (TARGET media-source-hls)
   target_sources(${TARGET} PRIVATE test_HlsPlaylist.cpp test_HlsChunkCore.cpp)
   target_link_libraries(${TARGET} PRIVATE media-source-hls)
-  target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/source/hls)
+  # Relative to this file, not to the top-level project: the suite is built as a subproject of an
+  # application tree as well, where CMAKE_SOURCE_DIR is not this repository.
+  target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/source/hls)
 endif ()
 if (TARGET media-source-dash)
   # These include the module's own headers, so they only exist when it does.
@@ -98,7 +100,7 @@ endif ()
 if (TARGET media-source-smoothstreaming)
   target_sources(${TARGET} PRIVATE test_SmoothStreamingManifest.cpp test_SsChunkCore.cpp)
   target_link_libraries(${TARGET} PRIVATE media-source-smoothstreaming)
-  target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/src/source/smoothstreaming)
+  target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/source/smoothstreaming)
 endif ()
 target_compile_definitions(${TARGET} PRIVATE CORAL_ASSETS_DIR="${CORAL_TEST_DATA_DIR}")
 target_compile_definitions(${TARGET} PRIVATE CORAL_GRAPHICS_RESOURCE_DIR="${CORAL_GRAPHICS_RESOURCE_DIR}")
@@ -116,6 +118,20 @@ if (APPLE)
 endif ()
 
 set_target_properties(${TARGET} PROPERTIES FOLDER Tests)
+
+# The FFmpeg fallback links the shared FFmpeg libraries of the prebuilt package. On Windows they have to
+# sit beside the test executable so the loader finds them; the package publishes their directory as
+# FFMPEG_DLL_DIR. A package that has no FFmpeg, or a build whose CoralMedia did not enable it, skips this.
+if (WIN32 AND CORAL_PLAYBACK_HAS_FFMPEG AND DEFINED FFMPEG_DLL_DIR)
+  file(GLOB _coral_ffmpeg_runtime_dlls "${FFMPEG_DLL_DIR}/*.dll")
+  if (_coral_ffmpeg_runtime_dlls)
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_coral_ffmpeg_runtime_dlls}
+            "$<TARGET_FILE_DIR:${TARGET}>"
+        COMMENT "Copying the FFmpeg runtime DLLs beside the test executable")
+  endif ()
+  unset(_coral_ffmpeg_runtime_dlls)
+endif ()
 
 # The audio path opens a real output device, so it is a separate CTest case. The regular suite
 # excludes it, which keeps `check` usable on a build machine with no audio device; `check-audio` runs
