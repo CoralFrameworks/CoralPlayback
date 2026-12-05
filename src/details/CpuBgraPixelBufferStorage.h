@@ -34,7 +34,8 @@ namespace coral {
 class CpuBgraPixelBufferStorage final : public PixelBufferStorage {
 public:
   CpuBgraPixelBufferStorage(const uint32_t width, const uint32_t height,
-                            std::vector<uint8_t> pixels, const int64_t timeUs)
+                            std::vector<uint8_t> pixels, const int64_t timeUs,
+                            const int rotationDegrees = 0)
       : mPixels(std::move(pixels)) {
     mInfo.width = static_cast<int>(width);
     mInfo.height = static_cast<int>(height);
@@ -43,6 +44,7 @@ public:
     mInfo.capabilities = PixelBufferStorageCapability::CpuRead |
                          PixelBufferStorageCapability::CpuWrite;
     mInfo.timeUs = timeUs;
+    mInfo.rotationDegrees = rotationDegrees;
     mColor.colorSpace = ColorInfo::SpaceType::kSpaceBT709;
     mColor.colorRange = ColorInfo::RangeType::kRangeLimited;
     mColor.colorTransfer = ColorInfo::TransferType::kTransferSDR;

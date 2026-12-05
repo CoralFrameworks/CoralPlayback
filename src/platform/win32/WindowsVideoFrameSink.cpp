@@ -100,12 +100,12 @@ using namespace std::chrono_literals;
  */
 constexpr uint32_t kSlotCount = 4;
 
-/** The decoder's texture has to be a single-mip NV12 surface for the video processor to read it. */
-bool isNv12Texture(ID3D11Texture2D* texture) {
+/** The decoder's texture has to be a single-mip NV12 or P010 surface for the video processor. */
+bool isVideoProcessorInputTexture(ID3D11Texture2D* texture) {
   D3D11_TEXTURE2D_DESC description{};
   texture->GetDesc(&description);
   return description.MipLevels == 1 && description.ArraySize >= 1 &&
-         description.Format == DXGI_FORMAT_NV12;
+         (description.Format == DXGI_FORMAT_NV12 || description.Format == DXGI_FORMAT_P010);
 }
 
 bool sameColor(const ColorInfo& left, const ColorInfo& right) {
@@ -278,14 +278,19 @@ bool ensureProcessorLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D*
   content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
   if (FAILED(state.videoDevice->CreateVideoProcessorEnumerator(&content, &state.enumerator)) ||
       state.enumerator == nullptr) {
-    error = "the video processor could not describe an NV12 conversion";
+    error = "the video processor could not describe an NV12/P010 conversion";
     return false;
   }
   UINT inputSupport = 0;
   UINT outputSupport = 0;
-  if (FAILED(state.enumerator->CheckVideoProcessorFormat(DXGI_FORMAT_NV12, &inputSupport)) ||
+  const DXGI_FORMAT inputFormat = textureDescription.Format == DXGI_FORMAT_P010
+                                      ? DXGI_FORMAT_P010
+                                      : DXGI_FORMAT_NV12;
+  if (FAILED(state.enumerator->CheckVideoProcessorFormat(inputFormat, &inputSupport)) ||
       (inputSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) == 0) {
-    error = "the video processor does not accept NV12 input";
+    error = inputFormat == DXGI_FORMAT_P010
+                ? "the video processor does not accept P010 input"
+                : "the video processor does not accept NV12 input";
     return false;
   }
   if (FAILED(state.enumerator->CheckVideoProcessorFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -387,7 +392,7 @@ bool waitForCompletion(WindowsVideoFrameSink::State& state, std::string& error) 
   }
 }
 
-/** Runs the NV12-to-BGRA conversion of one decoded subresource into @p index's slot. */
+/** Runs the NV12/P010-to-BGRA conversion of one decoded subresource into @p index's slot. */
 bool convertLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D* texture,
                    const uint32_t subresource, const uint32_t width, const uint32_t height,
                    const ColorInfo& color, const uint32_t index, std::string& error) {
@@ -487,8 +492,8 @@ void WindowsVideoFrameSink::setInputFormat(const std::shared_ptr<MediaFormat>& f
 }
 
 PixelFormat WindowsVideoFrameSink::processFormat() const {
-  // Keep the hardware decoder's native NV12 output: asking a hardware decoder for RGBA moves decoding
-  // to the CPU, which is exactly the copy this sink exists to avoid.
+  // Keep the hardware decoder's native NV12/P010 output: asking a hardware decoder for RGBA moves
+  // decoding to the CPU, which is exactly the copy this sink exists to avoid.
   return PixelFormat::kFormatInvalid;
 }
 
@@ -540,8 +545,10 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     return true;
   }
 
-  if (hardware->getTextureFormat() != HardwarePixelBuffer::TextureFormat::kNv12 ||
-      !isNv12Texture(texture)) {
+  const auto textureFormat = hardware->getTextureFormat();
+  if ((textureFormat != HardwarePixelBuffer::TextureFormat::kNv12 &&
+       textureFormat != HardwarePixelBuffer::TextureFormat::kP010) ||
+      !isVideoProcessorInputTexture(texture)) {
     if (!mState->warnedConversion.exchange(true, std::memory_order_relaxed)) {
       MINILOG_WARN("the Windows sink cannot read this frame's texture layout; the CPU input is the "
                    "fallback for it");
@@ -553,10 +560,10 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
 
   if (isHdr(hardware->getColorInfo()) &&
       !mState->warnedHdr.exchange(true, std::memory_order_relaxed)) {
-    // The video processor would apply the SDR matrix to HDR content; correct tone mapping is a later
-    // path, and the CPU input is the one that handles HDR today.
-    MINILOG_WARN("the Windows sink converts HDR frames with the SDR matrix; use the CPU input for "
-                 "an HDR title");
+    // The zero-copy path deliberately keeps the picture rather than rejecting 10-bit HDR content.
+    // The video processor applies an SDR conversion; HDR tone mapping is a later pass.
+    MINILOG_WARN("the Windows sink converts HDR frames with the SDR matrix; HDR tone mapping is not "
+                 "applied yet");
   }
   if (!mState->warnedColor.exchange(true, std::memory_order_relaxed)) {
     const auto& color = hardware->getColorInfo();
@@ -599,7 +606,7 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
   }
   if (!converted) {
     if (!error.empty() && !mState->warnedConversion.exchange(true, std::memory_order_relaxed)) {
-      MINILOG_WARN("the Windows sink dropped an NV12 frame: {}", error);
+      MINILOG_WARN("the Windows sink dropped an NV12/P010 frame: {}", error);
     }
     ++mState->dropped;
     frame->release();
@@ -617,7 +624,7 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     return false;
   }
   if (mState->converted.fetch_add(1, std::memory_order_relaxed) == 0) {
-    MINILOG_INFO("the Windows sink converts the decoder's NV12 textures on the GPU ({}x{})", width,
+    MINILOG_INFO("the Windows sink converts the decoder's NV12/P010 textures on the GPU ({}x{})", width,
                  height);
   }
   ++mState->submitted;

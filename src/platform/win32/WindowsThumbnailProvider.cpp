@@ -195,6 +195,17 @@ struct WindowsThumbnailProvider::State {
         width == 0 || height == 0) {
       return thumbnail;
     }
+    // A positive default stride is top-down; a negative one is the bottom-up DIB layout. The source
+    // reader normally hands back top-down RGB32, but respecting the declared stride keeps a decoder
+    // that returns the legacy layout from producing a vertically mirrored thumbnail.
+    UINT32 strideValue = 0;
+    const int32_t signedStride =
+            SUCCEEDED(currentType->GetUINT32(MF_MT_DEFAULT_STRIDE, &strideValue))
+                    ? static_cast<int32_t>(strideValue)
+                    : static_cast<int32_t>(width * 4);
+    const bool bottomUp = signedStride < 0;
+    UINT32 mfRotation = 0;
+    (void) currentType->GetUINT32(MF_MT_VIDEO_ROTATION, &mfRotation);
     ComPtr<IMFMediaBuffer> buffer;
     if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || buffer == nullptr) {
       return thumbnail;
@@ -217,15 +228,15 @@ struct WindowsThumbnailProvider::State {
     const UINT32 targetHeight = std::max<UINT32>(1, static_cast<UINT32>(height * scale));
     std::vector<uint8_t> pixels(static_cast<size_t>(targetWidth) * targetHeight * 4);
     if (targetWidth == width && targetHeight == height) {
-      // RGB32 from the source reader is a bottom-up DIB; flip it into the top-down layout a UI
-      // thumbnail expects.
       for (UINT32 y = 0; y < height; ++y) {
-        const BYTE* source = data + static_cast<size_t>(height - 1 - y) * rowBytes;
+        const UINT32 sourceY = bottomUp ? height - 1 - y : y;
+        const BYTE* source = data + static_cast<size_t>(sourceY) * rowBytes;
         std::copy(source, source + rowBytes, pixels.data() + static_cast<size_t>(y) * rowBytes);
       }
     } else {
       for (UINT32 y = 0; y < targetHeight; ++y) {
-        const UINT32 sourceY = height - 1 - std::min(height - 1, y * height / targetHeight);
+        const UINT32 sampledY = std::min(height - 1, y * height / targetHeight);
+        const UINT32 sourceY = bottomUp ? height - 1 - sampledY : sampledY;
         for (UINT32 x = 0; x < targetWidth; ++x) {
           const UINT32 sourceX = std::min(width - 1, x * width / targetWidth);
           std::copy(data + static_cast<size_t>(sourceY) * rowBytes + sourceX * 4,
@@ -236,7 +247,7 @@ struct WindowsThumbnailProvider::State {
     }
     buffer->Unlock();
     thumbnail.frame = PixelBuffer::create(std::make_shared<CpuBgraPixelBufferStorage>(
-      targetWidth, targetHeight, std::move(pixels), positionUs));
+      targetWidth, targetHeight, std::move(pixels), positionUs, static_cast<int>(mfRotation)));
     return thumbnail;
   }
 
