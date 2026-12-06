@@ -577,6 +577,12 @@ private:
 
   void startRenderers();
 
+  /** Starts a short render pass so a paused seek presents the frame at the seek position. */
+  void beginPausedSeekPreview(int64_t positionUs);
+
+  /** Stops the paused seek render pass once a frame has had time to reach the sink. */
+  void finishPausedSeekPreview();
+
   void stopRenderers() const;
 
   void disableRenderer(const std::shared_ptr<Renderer>& renderer);
@@ -617,6 +623,10 @@ private:
   void sendParametersChangedInternal(const Parameters& parameters, bool acknowledgeCommand);
 
   bool shouldPlayWhenReady() const { return playbackInfo.playWhenReady; }
+
+  bool pausedSeekPreviewPending = false;
+  int64_t pausedSeekPreviewPositionUs = 0;
+  int64_t pausedSeekPreviewDeadlineMs = 0;
 
   void updateRebufferingState(const bool rebuffering, const bool resetLastRebufferRealtimeMs) {
     isRebuffering = rebuffering;

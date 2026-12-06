@@ -1333,6 +1333,7 @@ void AvLivePlayer::mediaSourceListUpdateRequestedInternal() {
 }
 
 void AvLivePlayer::setPlayWhenReadyInternal(bool enable) {
+  if (enable) pausedSeekPreviewPending = false;
   if (playbackInfo.playWhenReady != enable) {
     playbackInfo.playWhenReady = enable;
     dispatchPlayerEvent(
@@ -1568,6 +1569,13 @@ void AvLivePlayer::doSomeWork() {
   auto sleepingForOffload = offloadSchedulingEnabled && requestForRendererSleep && isPlaying;
 
   requestForRendererSleep = false; // A sleep request is only valid for the current doSomeWork.
+
+  // A paused seek needs a short render pass to decode and present one frame.
+  if (pausedSeekPreviewPending) {
+    finishPausedSeekPreview();
+    TraceUtil::endSection();
+    return;
+  }
 
   // schedule refresh interval or remove refresh message
   if (sleepingForOffload || playbackInfo.playbackState == State::STATE_ENDED) {
@@ -2205,6 +2213,7 @@ int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
           ->discardBuffer(periodPositionUs - backBufferDurationUs, retainBackBufferFromKeyframe);
       }
       resetRendererPosition(periodPositionUs);
+      beginPausedSeekPreview(periodPositionUs);
       maybeContinueLoading();
     }
   } else {
@@ -2216,6 +2225,31 @@ int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
   handleLoadingMediaPeriodChanged(/* loadingTrackSelectionChanged= */ false);
   msgHandler->sendEmptyMessage(MSG_DO_SOME_WORK);
   return periodPositionUs;
+}
+
+void AvLivePlayer::beginPausedSeekPreview(const int64_t positionUs) {
+  if (shouldPlayWhenReady()) return;
+  pausedSeekPreviewPending = true;
+  pausedSeekPreviewPositionUs = positionUs;
+  pausedSeekPreviewDeadlineMs = SystemClock::CurrentTimeMillis() + 120;
+  startRenderers();
+}
+
+void AvLivePlayer::finishPausedSeekPreview() {
+  if (!pausedSeekPreviewPending) return;
+  if (shouldPlayWhenReady()) {
+    pausedSeekPreviewPending = false;
+    return;
+  }
+  if (SystemClock::CurrentTimeMillis() < pausedSeekPreviewDeadlineMs) {
+    msgHandler->sendEmptyMessageAtTime(MSG_DO_SOME_WORK,
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(16));
+    return;
+  }
+  pausedSeekPreviewPending = false;
+  stopRenderers();
+  resetRendererPosition(pausedSeekPreviewPositionUs);
+  playbackInfo.positionUs = pausedSeekPreviewPositionUs;
 }
 
 void AvLivePlayer::resetRendererPosition(const int64_t positionUs) {
