@@ -268,10 +268,8 @@ void DecodeVideoRenderer::flushDecoder() {
     mInputBuffer.reset();
     mOutputBuffer.reset();
 #if defined(__APPLE__)
-    // Darwin's flush waits for the asynchronous frames and resets the stream state without
-    // invalidating the VTDecompressionSession. Keep the configured decoder across a seek: tearing
-    // it down and rebuilding it on every scrub made a normal forward seek look like a new media
-    // open and dropped the hardware session.
+    // Darwin's flush recreates the VT session from the existing format (clearing reference frames)
+    // without rebuilding the decoder or re-reading the media header.
     if (mVideoDecoder != nullptr) {
       mVideoDecoder->flush();
       mVideoDecoder->start();
