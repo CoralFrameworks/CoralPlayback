@@ -1598,19 +1598,27 @@ void AvLivePlayer::scheduleNextWork(TimePoint operationStartTime) {
 }
 
 void AvLivePlayer::stopInternal(const bool forceResetRenderers, bool acknowledgeStop) {
+  // The P010 input keeps the decoder's frame alive until the graph is done with it; retire the graph
+  // before the renderers reset the decoder, not after.
+  if (videoEffectGraph != nullptr) {
+    videoEffectGraph->stop();
+  }
   resetInternal(/* resetRenderers= */ forceResetRenderers,
     /*resetPosition= */ false,
     /*releaseMediaSourceList= */ true,
     /*resetError= */ false);
   //  playbackInfoUpdate.incrementPendingOperationAcks(acknowledgeStop ? 1 : 0);
   loadControl->onStopped();
-  if (videoEffectGraph != nullptr) {
-    videoEffectGraph->stop();
-  }
   setState(State::STATE_IDLE);
 }
 
 void AvLivePlayer::releaseInternal() {
+  // Stop the effect graph before the renderers release their decoder. A P010 input holds the
+  // decoder's frame until the graph has finished sampling it; releasing the decoder first lets the
+  // frame lifetime drop after its owner is gone.
+  if (videoEffectGraph != nullptr) {
+    videoEffectGraph->stop();
+  }
   resetInternal(/* resetRenderers= */ true,
     /*resetPosition= */ false,
     /*releaseMediaSourceList= */ true,

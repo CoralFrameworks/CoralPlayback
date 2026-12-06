@@ -57,9 +57,13 @@ public:
    * @param input      the graph's D3D11 input node; the sink keeps it alive and submits frames to it.
    * @param width      the initial frame width, or 0 to size the conversion ring from the first frame.
    * @param height     the initial frame height, or 0 to size the ring from the first frame.
+   * @param toneMapP010 whether a P010 frame takes the HDR tone-map path. On an SDR display the video
+   *                    processor's standard P010->BGRA conversion matches the desktop player better;
+   *                    on an HDR-capable display the P010 planes can be kept for the HDR path.
    */
   static std::shared_ptr<WindowsVideoFrameSink> create(
-      std::shared_ptr<WindowsD3D11InputNode> input, uint32_t width = 0, uint32_t height = 0);
+      std::shared_ptr<WindowsD3D11InputNode> input, uint32_t width = 0, uint32_t height = 0,
+      bool toneMapP010 = true);
 
   ~WindowsVideoFrameSink() override;
 

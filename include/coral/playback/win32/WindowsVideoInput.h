@@ -73,11 +73,14 @@ public:
    * @param width       the initial frame width, or 0 to size the input from the first decoded frame.
    * @param height      the initial frame height, or 0 to size the input from the first decoded frame.
    * @param queueDepth  how many textures may wait for the render thread; 0 chooses the node's default.
+   * @param toneMapP010 whether P010 frames should stay on the HDR tone-map path. An SDR display uses
+   *                    the video processor's standard conversion instead.
    * @return the aggregate; a null member when the device is missing or the input node could not be
    *         created.
    */
   static VideoEffectInput createZeroCopyInput(void* d3d11Device, uint32_t width = 0,
-                                              uint32_t height = 0, uint32_t queueDepth = 4);
+                                              uint32_t height = 0, uint32_t queueDepth = 4,
+                                              bool toneMapP010 = true);
 
   /**
    * Creates the CPU fallback input: decoded planes are converted and uploaded on the render thread.

@@ -26,6 +26,8 @@
 #include <minilog/log.h>
 
 #include <d3d11.h>
+#include <d3d11_1.h>
+#include <dxgicommon.h>
 #include <wrl/client.h>
 
 #include <atomic>
@@ -58,7 +60,9 @@ struct WindowsVideoFrameSink::State {
   ComPtr<ID3D11DeviceContext> context;
   ComPtr<ID3D11VideoDevice> videoDevice;
   ComPtr<ID3D11VideoContext> videoContext;
+  ComPtr<ID3D11VideoContext1> videoContext1;
   ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
+  ComPtr<ID3D11VideoProcessorEnumerator1> enumerator1;
   ComPtr<ID3D11VideoProcessor> processor;
   /** Signalled when the video processor's blit has completed. */
   ComPtr<ID3D11Query> completionQuery;
@@ -74,6 +78,7 @@ struct WindowsVideoFrameSink::State {
 
   ColorInfo color;
   bool colorKnown = false;
+  bool toneMapP010 = true;
 
   std::atomic_bool warnedConversion { false };
   std::atomic_bool warnedColor { false };
@@ -95,10 +100,10 @@ using namespace std::chrono_literals;
  *
  * <p>The player's two frames in flight plus the input node's repeated "current" texture need to stay
  * inside the ring: a slot is reclaimed only when the graph has finished with the frame that named it.
- * Four slots give the sink a free slot while the node still shows the previous image, and a wider ring
- * would only add shared-memory pressure.
+ * Six slots give the sink a free slot while the node still shows the previous image and cover the
+ * decoder/renderer hand-off at 4K without stalling; a wider ring would only add memory pressure.
  */
-constexpr uint32_t kSlotCount = 4;
+constexpr uint32_t kSlotCount = 6;
 
 /** The decoder's texture has to be a single-mip NV12 or P010 surface for the video processor. */
 bool isVideoProcessorInputTexture(ID3D11Texture2D* texture) {
@@ -118,6 +123,35 @@ bool isHdr(const ColorInfo& color) {
          color.colorTransfer == ColorInfo::TransferType::kTransferST2084 ||
          color.colorTransfer == ColorInfo::TransferType::kTransferHLG;
 }
+
+/** Maps the decoder's colour description to the DXGI 1.4 colour-space token. */
+DXGI_COLOR_SPACE_TYPE toDxgiInputColorSpace(const ColorInfo& color) {
+  const bool full = color.colorRange == ColorInfo::RangeType::kRangeFull;
+  switch (color.colorSpace) {
+    case ColorInfo::SpaceType::kSpaceBT2020:
+      if (color.colorTransfer == ColorInfo::TransferType::kTransferHLG) {
+        return full ? DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020
+                    : DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020;
+      }
+      if (color.colorTransfer == ColorInfo::TransferType::kTransferST2084) {
+        // DXGI has no full-range PQ token; the studio token is the one the video processor expects.
+        return DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020;
+      }
+      return full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020
+                  : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
+    case ColorInfo::SpaceType::kSpaceBT601:
+      return full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601
+                  : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601;
+    case ColorInfo::SpaceType::kSpaceBT709:
+    case ColorInfo::SpaceType::kSpaceUnknown:
+    default:
+      return full ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709
+                  : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+  }
+}
+
+/** The SDR RGB output every converted slot is written in. */
+constexpr DXGI_COLOR_SPACE_TYPE kOutputColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 
 /**
  * The stream's colour description for the video processor.
@@ -233,6 +267,7 @@ bool ensureProcessorLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D*
   }
   state.slots.clear();
   state.enumerator.Reset();
+  state.enumerator1.Reset();
   state.processor.Reset();
   state.processorTextureWidth = 0;
   state.processorTextureHeight = 0;
@@ -258,6 +293,7 @@ bool ensureProcessorLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D*
       error = "the D3D11 device has no video processor interface";
       return false;
     }
+    (void) state.context.As(&state.videoContext1);
     D3D11_QUERY_DESC queryDescription{};
     queryDescription.Query = D3D11_QUERY_EVENT;
     if (FAILED(state.device->CreateQuery(&queryDescription, &state.completionQuery)) ||
@@ -281,6 +317,7 @@ bool ensureProcessorLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D*
     error = "the video processor could not describe an NV12/P010 conversion";
     return false;
   }
+  (void) state.enumerator.As(&state.enumerator1);
   UINT inputSupport = 0;
   UINT outputSupport = 0;
   const DXGI_FORMAT inputFormat = textureDescription.Format == DXGI_FORMAT_P010
@@ -392,6 +429,66 @@ bool waitForCompletion(WindowsVideoFrameSink::State& state, std::string& error) 
   }
 }
 
+/** Applies the DXGI 1.4 HDR/SDR colour spaces when the video processor supports the conversion. */
+bool configureColorSpaces(WindowsVideoFrameSink::State& state, ID3D11Texture2D* texture,
+                          const ColorInfo& color) {
+  if (state.videoContext1 == nullptr || state.enumerator1 == nullptr || state.processor == nullptr) {
+    return false;
+  }
+  D3D11_TEXTURE2D_DESC description{};
+  texture->GetDesc(&description);
+  const DXGI_COLOR_SPACE_TYPE preferredInput = toDxgiInputColorSpace(color);
+  const DXGI_COLOR_SPACE_TYPE inputCandidates[] = {
+    preferredInput,
+    preferredInput == DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020
+        ? DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020
+        : DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020,
+  };
+  const DXGI_COLOR_SPACE_TYPE outputCandidates[] = {
+    kOutputColorSpace,
+    DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709,
+  };
+  for (const DXGI_COLOR_SPACE_TYPE inputSpace : inputCandidates) {
+    for (const DXGI_COLOR_SPACE_TYPE outputSpace : outputCandidates) {
+      BOOL supported = FALSE;
+      if (SUCCEEDED(state.enumerator1->CheckVideoProcessorFormatConversion(description.Format,
+                  inputSpace, DXGI_FORMAT_B8G8R8A8_UNORM, outputSpace, &supported)) &&
+          supported != FALSE) {
+        state.videoContext1->VideoProcessorSetStreamColorSpace1(state.processor.Get(), 0, inputSpace);
+        state.videoContext1->VideoProcessorSetOutputColorSpace1(state.processor.Get(), outputSpace);
+        return true;
+      }
+    }
+  }
+  // D3D11 video processor cannot produce a linear scRGB RGBA16F image for this P010 HLG input on
+  // the tested driver (`CheckVideoProcessorFormatConversion` returns false for both the full and
+  // studio HLG tokens). A Direct2D HDRToneMap pass would therefore receive a colour-space-converted
+  // BGRA8 image and cannot recover the HDR headroom; the proper place for this conversion is a
+  // GPU input/tone-map pass in CoralGraphics.
+  return false;
+}
+
+/** Makes sure the sink has borrowed the decoder's device/context, without building the BGRA processor. */
+bool ensureSinkDeviceLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D* texture,
+                            std::string& error) {
+  if (state.device != nullptr) return true;
+  ID3D11Device* device = nullptr;
+  texture->GetDevice(&device);
+  state.device.Attach(device);
+  if (state.device == nullptr) {
+    error = "the decoder texture has no D3D11 device";
+    return false;
+  }
+  ID3D11DeviceContext* context = nullptr;
+  state.device->GetImmediateContext(&context);
+  state.context.Attach(context);
+  if (state.context == nullptr) {
+    error = "the decoder device has no immediate context";
+    return false;
+  }
+  return true;
+}
+
 /** Runs the NV12/P010-to-BGRA conversion of one decoded subresource into @p index's slot. */
 bool convertLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D* texture,
                    const uint32_t subresource, const uint32_t width, const uint32_t height,
@@ -413,11 +510,19 @@ bool convertLocked(WindowsVideoFrameSink::State& state, ID3D11Texture2D* texture
     return false;
   }
 
-  if (!state.colorKnown || !sameColor(state.color, color)) {
-    const D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputSpace = toInputColorSpace(color, height);
-    state.videoContext->VideoProcessorSetStreamColorSpace(state.processor.Get(), 0, &inputSpace);
-    state.color = color;
-    state.colorKnown = true;
+  const bool colorSpace1 = configureColorSpaces(state, texture, color);
+  if (!colorSpace1) {
+    if (!state.colorKnown || !sameColor(state.color, color)) {
+      const D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputSpace = toInputColorSpace(color, height);
+      state.videoContext->VideoProcessorSetStreamColorSpace(state.processor.Get(), 0, &inputSpace);
+      state.color = color;
+      state.colorKnown = true;
+    }
+    if (isHdr(color) && !state.warnedHdr.exchange(true, std::memory_order_relaxed)) {
+      MINILOG_WARN("the video processor cannot convert this HDR colour space; using the SDR matrix");
+    }
+  } else if (isHdr(color) && !state.warnedHdr.exchange(true, std::memory_order_relaxed)) {
+    MINILOG_INFO("the video processor converts HDR P010 to SDR BT.709");
   }
   RECT source = { 0, 0, static_cast<LONG>(width), static_cast<LONG>(height) };
   state.videoContext->VideoProcessorSetStreamSourceRect(state.processor.Get(), 0, TRUE, &source);
@@ -471,7 +576,8 @@ WindowsVideoFrameSink::WindowsVideoFrameSink(std::shared_ptr<State> state,
 }
 
 std::shared_ptr<WindowsVideoFrameSink> WindowsVideoFrameSink::create(
-    std::shared_ptr<WindowsD3D11InputNode> input, const uint32_t width, const uint32_t height) {
+    std::shared_ptr<WindowsD3D11InputNode> input, const uint32_t width, const uint32_t height,
+    const bool toneMapP010) {
   if (input == nullptr) {
     return nullptr;
   }
@@ -479,6 +585,7 @@ std::shared_ptr<WindowsVideoFrameSink> WindowsVideoFrameSink::create(
   // A size of zero means "follow the first decoded frame", so the ring is created lazily.
   state->ringWidth = width;
   state->ringHeight = height;
+  state->toneMapP010 = toneMapP010;
   return std::shared_ptr<WindowsVideoFrameSink>(
       new WindowsVideoFrameSink(std::move(state), std::move(input)));
 }
@@ -546,6 +653,52 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
   }
 
   const auto textureFormat = hardware->getTextureFormat();
+  const ColorInfo& p010Color = hardware->getColorInfo();
+  // On an SDR display the full-range camera files match the desktop player through the video
+  // processor's standard conversion, while a limited-range HLG surface (the iPhone case) loses too
+  // much chroma there and needs the P010 tone-map shader. An HDR-capable display keeps the P010
+  // planes for every frame.
+  const bool useToneMappedP010 = mState->toneMapP010 || p010Color.colorRange != ColorInfo::RangeType::kRangeFull;
+  if (useToneMappedP010 && textureFormat == HardwarePixelBuffer::TextureFormat::kP010) {
+    // P010 is the HDR-capable layout. The effect input node borrows this decoder device, reads the
+    // R16/R16G16 plane views directly, and only shares its converted plane textures with Vulkan;
+    // the decoder's own texture never goes through a P010 ring copy.
+    const ColorInfo& color = hardware->getColorInfo();
+    PixelBufferView view;
+    view.width = width;
+    view.height = height;
+    view.format = EffectPixelFormat::YUV420;
+    view.storage = PixelBufferStorageKind::D3D11Texture;
+    view.nativeKind = NativeHandleKind::D3D11Texture2D;
+    view.nativeHandle = texture;
+    view.nativeSubresource = hardware->getSubresource();
+    view.p010 = true;
+    view.fullRange = color.colorRange == ColorInfo::RangeType::kRangeFull;
+    view.bt2020 = color.colorSpace == ColorInfo::SpaceType::kSpaceBT2020;
+    view.hdr = isHdr(color);
+    view.hdrTransfer = color.colorTransfer == ColorInfo::TransferType::kTransferHLG
+                         ? EffectHdrTransfer::HLG
+                         : EffectHdrTransfer::PQ;
+    view.timestamp = timestamp;
+    view.lifetime = makeDecoderLifetime(frame);
+    const auto result = mInput->submit(view);
+    if (result != EffectResult::Success) {
+      if (!mState->warnedConversion.exchange(true, std::memory_order_relaxed)) {
+        MINILOG_WARN("the Windows sink could not submit a P010 frame to the effect input");
+      }
+      ++mState->dropped;
+      return false;
+    }
+    if (mState->converted.fetch_add(1, std::memory_order_relaxed) == 0) {
+      MINILOG_INFO("the Windows sink hands the decoder's P010 surface to the effect tone-map path ({}x{}, "
+                   "subresource {}, color={} range={} transfer={})", width, height,
+                   hardware->getSubresource(), static_cast<int>(color.colorSpace),
+                   static_cast<int>(color.colorRange), static_cast<int>(color.colorTransfer));
+    }
+    ++mState->submitted;
+    return true;
+  }
+
   if ((textureFormat != HardwarePixelBuffer::TextureFormat::kNv12 &&
        textureFormat != HardwarePixelBuffer::TextureFormat::kP010) ||
       !isVideoProcessorInputTexture(texture)) {
@@ -558,13 +711,6 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     return false;
   }
 
-  if (isHdr(hardware->getColorInfo()) &&
-      !mState->warnedHdr.exchange(true, std::memory_order_relaxed)) {
-    // The zero-copy path deliberately keeps the picture rather than rejecting 10-bit HDR content.
-    // The video processor applies an SDR conversion; HDR tone mapping is a later pass.
-    MINILOG_WARN("the Windows sink converts HDR frames with the SDR matrix; HDR tone mapping is not "
-                 "applied yet");
-  }
   if (!mState->warnedColor.exchange(true, std::memory_order_relaxed)) {
     const auto& color = hardware->getColorInfo();
     MINILOG_DEBUG("the Windows sink sees color space={} range={} transfer={}",

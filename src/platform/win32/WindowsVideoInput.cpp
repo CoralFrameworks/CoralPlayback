@@ -79,7 +79,8 @@ ComPtr<ID3D11Texture2D> createWarmUpTexture(ID3D11Device* device, const uint32_t
 
 VideoEffectInput WindowsVideoInput::createZeroCopyInput(void* d3d11Device, const uint32_t width,
                                                          const uint32_t height,
-                                                         const uint32_t queueDepth) {
+                                                         const uint32_t queueDepth,
+                                                         const bool toneMapP010) {
   VideoEffectInput input;
   auto* const device = static_cast<ID3D11Device*>(d3d11Device);
   if (device == nullptr) {
@@ -106,7 +107,13 @@ VideoEffectInput WindowsVideoInput::createZeroCopyInput(void* d3d11Device, const
     MINILOG_WARN("the Windows zero-copy input could not create its D3D11 input node");
     return input;
   }
-  const auto sink = WindowsVideoFrameSink::create(node, width, height);
+  // The decoder's output texture is not shareable on this path. Give the node the same device so it
+  // can read a P010/NV12 source in place and only share the compute pass's two plane outputs with
+  // the effect engine.
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+  device->GetImmediateContext(&context);
+  node->setD3D11Device(device, context.Get());
+  const auto sink = WindowsVideoFrameSink::create(node, width, height, toneMapP010);
   if (sink == nullptr) {
     MINILOG_WARN("the Windows zero-copy input could not create its frame sink");
     return input;
