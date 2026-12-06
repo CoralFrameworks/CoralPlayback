@@ -202,6 +202,13 @@ VideoFrameOutput LivePlayer::getVideoFrameOutput() const {
   return mImpl->getVideoFrameOutput();
 }
 
+void LivePlayer::setVideoFrameListener(
+    std::function<void(const VideoFrameOutput&)> listener) {
+  if (auto* player = dynamic_cast<AvLivePlayer*>(mImpl.get()); player != nullptr) {
+    player->setVideoFrameListener(std::move(listener));
+  }
+}
+
 VideoColorInfo LivePlayer::getVideoColorInfo() const {
   return mImpl->getVideoColorInfo();
 }

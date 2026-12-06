@@ -121,6 +121,9 @@ public:
 
   [[nodiscard]] VideoFrameOutput getVideoFrameOutput() const override;
 
+  /** Installs the render-thread observer for the effect graph's output frames. */
+  void setVideoFrameListener(std::function<void(const VideoFrameOutput&)> listener);
+
   [[nodiscard]] VideoColorInfo getVideoColorInfo() const override;
 
   [[nodiscard]] std::vector<Chapter> getChapters() const override;
@@ -743,6 +746,7 @@ private:
   /** The last cue group delivered, so the effect pipeline can be enabled after it. */
   AVCueGroup currentCueGroup;
   VideoFrameOutput videoFrameOutput;
+  std::function<void(const VideoFrameOutput&)> videoFrameListener;
   VideoColorInfo videoColorInfo;
   std::vector<Chapter> chapters;
   std::shared_ptr<ThumbnailProvider> thumbnailProvider;

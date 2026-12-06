@@ -23,6 +23,7 @@
 
 #include <coral/source/MediaItem.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -162,6 +163,20 @@ public:
   [[nodiscard]] Tracks getCurrentTracks() const override;
 
   [[nodiscard]] VideoFrameOutput getVideoFrameOutput() const override;
+
+  /**
+   * Observes every frame the effect graph renders, on the graph's render thread.
+   *
+   * <p>The callback is the presentation-side counterpart of `getVideoFrameOutput`: a host that
+   * consumes the surface on its own thread does not have to poll the single latest-frame slot and
+   * lose frames when its UI tick is slower than the graph. The callback runs after the frame's GPU
+   * submission; `VideoFrameOutput::fence` signals when the surface may be sampled. It must return
+   * quickly and must not call back into the player's UI-facing methods.
+   *
+   * <p>Passing an empty callback unregisters the observer. A frame that was already being
+   * dispatched when the callback was cleared may still invoke the old callback.
+   */
+  void setVideoFrameListener(std::function<void(const VideoFrameOutput&)> listener);
 
   [[nodiscard]] VideoColorInfo getVideoColorInfo() const override;
 

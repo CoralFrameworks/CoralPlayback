@@ -1895,6 +1895,12 @@ void AvLivePlayer::prefetchThumbnails(const int64_t startUs, const int64_t endUs
   }
 }
 
+void AvLivePlayer::setVideoFrameListener(
+    std::function<void(const VideoFrameOutput&)> listener) {
+  const std::lock_guard<Mutex> lock(outputLock);
+  videoFrameListener = std::move(listener);
+}
+
 void AvLivePlayer::onVideoFrameRendered(std::shared_ptr<Fence> fence) {
   // The output node submits a frame after DecodeVideoRenderer has advanced the effect graph to the
   // frame's media position. Use that position; the old atomic was never written and every UI-facing
@@ -1902,12 +1908,21 @@ void AvLivePlayer::onVideoFrameRendered(std::shared_ptr<Fence> fence) {
   const auto positionUs = videoEffectGraph != nullptr
           ? videoEffectGraph->positionUs()
           : pendingVideoFramePositionUs.load(std::memory_order_relaxed);
-  const std::lock_guard<Mutex> lock(outputLock);
-  videoFrameOutput.surface = pendingOutputSurface;
-  videoFrameOutput.positionUs = positionUs;
-  videoFrameOutput.fence = std::move(fence);
-  videoFrameOutput.colorInfo = videoColorInfo;
-  ++videoFrameOutput.sequence;
+  VideoFrameOutput output;
+  std::function<void(const VideoFrameOutput&)> listener;
+  {
+    const std::lock_guard<Mutex> lock(outputLock);
+    videoFrameOutput.surface = pendingOutputSurface;
+    videoFrameOutput.positionUs = positionUs;
+    videoFrameOutput.fence = std::move(fence);
+    videoFrameOutput.colorInfo = videoColorInfo;
+    ++videoFrameOutput.sequence;
+    output = videoFrameOutput;
+    listener = videoFrameListener;
+  }
+  // Do not hold outputLock while the host samples the surface: its callback may call
+  // getVideoFrameOutput(), and a slow consumer would otherwise block the render thread's bookkeeping.
+  if (listener) listener(output);
 }
 
 void AvLivePlayer::selectTrack(const int rendererIndex, const int groupIndex, const int trackIndex) {
