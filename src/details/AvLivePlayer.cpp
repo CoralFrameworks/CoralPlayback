@@ -885,6 +885,29 @@ void AvLivePlayer::seekToWindowInternal(const int windowIndex, const int64_t tim
   if (windowIndex < 0 || windowIndex >= playbackInfo.timeline->getWindowCount()) {
     return;
   }
+  // A normal scrub within the current window must not rebuild the playlist. Recreating the
+  // timeline forced `handleMediaSourceListInfoRefreshed` to resolve a new period and disable the
+  // renderers, so every seek recreated the audio/video decoders. Resolve the target against the
+  // timeline already in playback and seek the existing media period instead; only a window change
+  // needs the playlist-refresh path.
+  const int64_t resolvedTimeUs = timeUs == Definitions::kTimeUnset
+          ? playbackInfo.timeline->getWindow(windowIndex, window)->getDefaultPositionUs()
+          : timeUs;
+  if (windowIndex == getCurrentMediaItemIndex()) {
+    const auto window = std::make_shared<Timeline::Window>();
+    const auto period = std::make_shared<Timeline::Period>();
+    if (playbackInfo.timeline->getWindow(windowIndex, window)) {
+      const auto [periodUid, periodPositionUs] =
+              playbackInfo.timeline->getPeriodPosition(window, period, windowIndex, resolvedTimeUs);
+      if (periodUid == playbackInfo.periodId.periodUid()) {
+        const int64_t newPositionUs = seekToPeriodPosition(playbackInfo.periodId, periodPositionUs, false);
+        playbackInfo = handlePositionDiscontinuity(playbackInfo.periodId, newPositionUs,
+                resolvedTimeUs);
+        playbackInfo = playbackInfo.copyWithTimeline(playbackInfo.timeline);
+        return;
+      }
+    }
+  }
   pendingInitialSeekPosition = SeekPosition(playbackInfo.timeline, windowIndex, timeUs);
   // Re-resolving the playlist change with the pending seek position applies the seek: it resolves
   // the position in the timeline, seeks the media period and resets the renderer positions.

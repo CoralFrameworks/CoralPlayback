@@ -267,11 +267,22 @@ void DecodeVideoRenderer::flushDecoder() {
   } else {
     mInputBuffer.reset();
     mOutputBuffer.reset();
+#if defined(__APPLE__)
+    // Darwin's flush waits for the asynchronous frames and resets the stream state without
+    // invalidating the VTDecompressionSession. Keep the configured decoder across a seek: tearing
+    // it down and rebuilding it on every scrub made a normal forward seek look like a new media
+    // open and dropped the hardware session.
+    if (mVideoDecoder != nullptr) {
+      mVideoDecoder->flush();
+      mVideoDecoder->start();
+    }
+#else
     // Recreate the decoder instead of calling its flush(): the ffcodec decoder flush races with
     // the decode thread and can touch buffers that it has already released. Releasing and
     // re-initializing is synchronous and leaves the renderer with the same clean state.
     releaseDecoder();
     maybeInitDecoder();
+#endif
     mDecoderReceivedBuffers = false;
   }
 }
