@@ -334,6 +334,7 @@ void VideoEffectGraph::clearLottieOverlays() {
 }
 
 void VideoEffectGraph::setPositionUs(const int64_t positionUs) {
+  mPositionUs.store(positionUs, std::memory_order_relaxed);
   for (const auto& overlay : mLottieOverlays) {
     overlay->setTimeUs(positionUs);
   }

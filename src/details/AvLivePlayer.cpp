@@ -1896,7 +1896,12 @@ void AvLivePlayer::prefetchThumbnails(const int64_t startUs, const int64_t endUs
 }
 
 void AvLivePlayer::onVideoFrameRendered(std::shared_ptr<Fence> fence) {
-  const auto positionUs = pendingVideoFramePositionUs.load(std::memory_order_relaxed);
+  // The output node submits a frame after DecodeVideoRenderer has advanced the effect graph to the
+  // frame's media position. Use that position; the old atomic was never written and every UI-facing
+  // VideoFrameOutput reported PTS 0, which made a display layer play future frames immediately.
+  const auto positionUs = videoEffectGraph != nullptr
+          ? videoEffectGraph->positionUs()
+          : pendingVideoFramePositionUs.load(std::memory_order_relaxed);
   const std::lock_guard<Mutex> lock(outputLock);
   videoFrameOutput.surface = pendingOutputSurface;
   videoFrameOutput.positionUs = positionUs;

@@ -23,6 +23,7 @@
 
 #include "LottieOverlayNode.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -100,6 +101,7 @@ public:
 
   /** Drives all Lottie overlays from the media (or independent) timeline. */
   void setPositionUs(int64_t positionUs);
+  [[nodiscard]] int64_t positionUs() const noexcept { return mPositionUs; }
 
   /** Submits a CPU or platform view to the input node. */
   EffectResult submit(const PixelBufferView& view);
@@ -158,6 +160,7 @@ private:
   std::vector<std::shared_ptr<LottieOverlayNode>> mLottieOverlays;
   uint32_t mRenderWidth = 2;
   uint32_t mRenderHeight = 2;
+  std::atomic<int64_t> mPositionUs { 0 };
   /** `layout -> lottie... -> subtitle`; input feeds `mChain.front()`. */
   std::vector<std::shared_ptr<EffectNode>> mChain;
   bool mBuilt = false;
