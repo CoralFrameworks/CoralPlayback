@@ -359,6 +359,15 @@ public:
   void seekToDefaultPosition() override;
 
   /**
+   * Enables or disables scrubbing mode.
+   *
+   * <p>While enabled and paused, a position seek may land on a close keyframe at or before the target
+   * instead of decoding every group of pictures up to it, so a dragged seek bar updates the picture
+   * quickly. Leave the mode and call {@link #seekTo} for the exact final position when the drag ends.
+   */
+  void setScrubbingModeEnabled(bool enabled) override;
+
+  /**
    * Attempts to set the playback parameters. Passing {@link Parameters()} resets the
    * player to the default, which means there is no speed or pitch adjustment.
    *

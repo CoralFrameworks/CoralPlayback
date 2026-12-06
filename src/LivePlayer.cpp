@@ -397,6 +397,10 @@ void LivePlayer::seekToDefaultPosition() {
   mImpl->seekToDefaultPosition();
 }
 
+void LivePlayer::setScrubbingModeEnabled(const bool enabled) {
+  mImpl->setScrubbingModeEnabled(enabled);
+}
+
 void LivePlayer::setPlaybackParameters(const Parameters& playbackParameters) {
   mImpl->setPlaybackParameters(playbackParameters);
 }

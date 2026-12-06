@@ -28,6 +28,7 @@
 #include <coral/effect/NullOutputNode.h>
 #include <coral/effect/VideoFrameInputNode.h>
 
+#include <coral/playback/ThumbnailCache.h>
 #include <coral/playback/VideoFrameSink.h>
 #include <coral/playback/VideoOutput.h>
 
@@ -36,6 +37,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include "DefaultLoadControl.h"
 #include "PlaylistTimeline.h"
 #include "TraceUtil.h"
@@ -858,11 +860,25 @@ void AvLivePlayer::release() {
 }
 
 void AvLivePlayer::seekTo(int64_t timeUs) {
-  msgHandler->sendMessage(Message::obtain(msgHandler, MSG_SEEK_TO_POSITION, WrapMessageData(timeUs)));
+  // Only the newest target is kept. A seek bar can send a position on every pointer move; starting a
+  // full seek for each one resets the loader and the decoder faster than they can produce a frame.
+  if (seekRequests.request(timeUs)) {
+    msgHandler->sendEmptyMessage(MSG_SEEK_TO_POSITION);
+  }
 }
 
 void AvLivePlayer::seekToDefaultPosition() {
   msgHandler->sendEmptyMessage(MSG_SEEK_TO_DEFAULT_POSITION);
+}
+
+void AvLivePlayer::setScrubbingModeEnabled(const bool enabled) {
+  scrubbingModeEnabled.store(enabled, std::memory_order_release);
+  // A scrubbing seek is a preview, not a playback decision. Leaving the mode starts no seek by
+  // itself: the application issues the precise seek for the final position, which is applied with
+  // the normal, exact seek parameters.
+  if (!enabled) {
+    MINILOG_DEBUG("scrubbing mode disabled");
+  }
 }
 
 void AvLivePlayer::seekToDefaultPositionInternal() {
@@ -900,7 +916,10 @@ void AvLivePlayer::seekToWindowInternal(const int windowIndex, const int64_t tim
       const auto [periodUid, periodPositionUs] =
               playbackInfo.timeline->getPeriodPosition(window, period, windowIndex, resolvedTimeUs);
       if (periodUid == playbackInfo.periodId.periodUid()) {
-        const int64_t newPositionUs = seekToPeriodPosition(playbackInfo.periodId, periodPositionUs, false);
+        // This is the interactive seek path, so it is the one that may snap to a keyframe while the
+        // application is scrubbing. Playlist and internal seeks keep their exact target.
+        const int64_t newPositionUs =
+                seekToPeriodPosition(playbackInfo.periodId, periodPositionUs, false, true);
         playbackInfo = handlePositionDiscontinuity(playbackInfo.periodId, newPositionUs,
                 resolvedTimeUs);
         playbackInfo = playbackInfo.copyWithTimeline(playbackInfo.timeline);
@@ -1058,7 +1077,12 @@ bool AvLivePlayer::handleMessage(Message* msg) {
       break;
     }
     case MSG_SEEK_TO_POSITION: {
-      seekToInternal(UseMessageData<int64_t>(msg->msgData));
+      // The message is only a wake-up: the target lives in the coalescer and may already have been
+      // replaced by a newer position while this message waited in the queue.
+      int64_t targetUs = 0;
+      if (seekRequests.take(targetUs)) {
+        seekToInternal(targetUs);
+      }
       break;
     }
     case MSG_SEEK_TO_DEFAULT_POSITION: {
@@ -1333,7 +1357,7 @@ void AvLivePlayer::mediaSourceListUpdateRequestedInternal() {
 }
 
 void AvLivePlayer::setPlayWhenReadyInternal(bool enable) {
-  if (enable) pausedSeekPreviewPending = false;
+  if (enable) cancelPausedSeekPreview();
   if (playbackInfo.playWhenReady != enable) {
     playbackInfo.playWhenReady = enable;
     dispatchPlayerEvent(
@@ -1356,7 +1380,7 @@ void AvLivePlayer::setPlayWhenReadyInternal(bool enable) {
 void AvLivePlayer::seekToCurrentPosition(bool sendDiscontinuity) {
   auto periodId = queue->getPlayingPeriod()->info.id;
   auto newPositionUs =
-    seekToPeriodPosition(periodId, playbackInfo.positionUs, true, false);
+    seekToPeriodPositionInternal(periodId, playbackInfo.positionUs, true, false, false);
   if (newPositionUs != playbackInfo.positionUs) {
     playbackInfo = handlePositionDiscontinuity(
       periodId, newPositionUs, playbackInfo.requestedContentPositionUs);
@@ -1805,6 +1829,12 @@ uint64_t AvLivePlayer::getAudioRendererSwitchCount() const {
 }
 
 void AvLivePlayer::setThumbnailProvider(std::shared_ptr<ThumbnailProvider> provider) {
+  // Dragging a seek bar asks for previews faster than a decoder can produce them. Cache the
+  // thumbnails by time bucket and prefetch the neighbouring buckets so a repeated or nearby request
+  // is served without another decode. An application that already installed a cache is left alone.
+  if (provider != nullptr && dynamic_cast<CachingThumbnailProvider*>(provider.get()) == nullptr) {
+    provider = CachingThumbnailProvider::create(std::move(provider));
+  }
   std::shared_ptr<ThumbnailProvider> previous;
   {
     const std::lock_guard<Mutex> lock(outputLock);
@@ -2145,22 +2175,28 @@ void AvLivePlayer::setMediaItemInternal(const std::shared_ptr<MediaSource>& medi
 
 int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
   const int64_t periodPositionUs,
-  const bool forceBufferingState) {
+  const bool forceBufferingState,
+  const bool allowScrubSnap) {
   // Force disable renderers if they are reading from a period other than the one being played.
-  return seekToPeriodPosition(
+  return seekToPeriodPositionInternal(
     periodId,
     periodPositionUs,
     queue->getPlayingPeriod() != queue->getReadingPeriod(),
-    forceBufferingState);
+    forceBufferingState,
+    allowScrubSnap);
 }
 
-int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
+int64_t AvLivePlayer::seekToPeriodPositionInternal(const MediaPeriodId& periodId,
   int64_t periodPositionUs,
   const bool forceDisableRenderers,
-  const bool forceBufferingState) {
+  const bool forceBufferingState,
+  const bool allowScrubSnap) {
   stopRenderers();
   updateRebufferingState(/* isRebuffering= */ false, /* resetLastRebufferRealtimeMs= */ true);
-  if (forceBufferingState || playbackInfo.playbackState == State::STATE_READY) {
+  // A seek out of ENDED has to transition through BUFFERING again; otherwise `play()` after the
+  // seek sees an ended player and never schedules the work that restarts the renderers.
+  if (forceBufferingState || playbackInfo.playbackState == State::STATE_READY ||
+      playbackInfo.playbackState == State::STATE_ENDED) {
     setState(State::STATE_BUFFERING);
   }
 
@@ -2206,6 +2242,38 @@ int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
         // Make sure seek position doesn't exceed period duration.
         periodPositionUs = std::max(static_cast<int64_t>(0), newPlayingPeriodHolder->info.durationUs - 1);
       }
+      const bool scrubSnap = allowScrubSnap &&
+              scrubbingModeEnabled.load(std::memory_order_acquire) &&
+              !shouldPlayWhenReady();
+      if (allowScrubSnap && newPlayingPeriodHolder->hasEnabledTracks()) {
+        const auto mediaPeriod = newPlayingPeriodHolder->getMediaPeriod();
+        if (mediaPeriod != nullptr) {
+          // Apply the container's own "exact" answer first. Every period reports the requested
+          // position unchanged when it can seek there; one that cannot (a Matroska file without cues,
+          // for example) reports the position it can actually reach, usually the start. Without this
+          // the player asked the renderer for a position the decoder could never reach.
+          const int64_t exactUs =
+                  mediaPeriod->getAdjustedSeekPositionUs(periodPositionUs, SeekParameters(0, 0));
+          if (exactUs != periodPositionUs) {
+            periodPositionUs = std::max<int64_t>(0, exactUs);
+          } else if (scrubSnap) {
+            // Land on the previous keyframe instead of decoding every frame between it and the
+            // pointer. A keyframe much farther away than this is not a useful preview of the pointer
+            // position: the picture would freeze on a frame that belongs to another second. The exact
+            // seek is cheap enough in that case, and still shows its keyframe first.
+            constexpr int64_t kMaxScrubSnapDistanceUs = 1'000'000;
+            // A container may report its first sync point as a negative pre-roll timestamp; clamp it
+            // to the start so it is still a usable keyframe.
+            const int64_t rawKeyframeUs = mediaPeriod->getAdjustedSeekPositionUs(
+                    periodPositionUs, SeekParameters(std::numeric_limits<int64_t>::max(), 0));
+            const int64_t keyframeUs = std::max<int64_t>(0, rawKeyframeUs);
+            if (keyframeUs <= periodPositionUs &&
+                periodPositionUs - keyframeUs <= kMaxScrubSnapDistanceUs) {
+              periodPositionUs = keyframeUs;
+            }
+          }
+        }
+      }
       if (newPlayingPeriodHolder->hasEnabledTracks()) {
         periodPositionUs = newPlayingPeriodHolder->getMediaPeriod()->seekToUs(periodPositionUs);
         newPlayingPeriodHolder
@@ -2229,27 +2297,120 @@ int64_t AvLivePlayer::seekToPeriodPosition(const MediaPeriodId& periodId,
 
 void AvLivePlayer::beginPausedSeekPreview(const int64_t positionUs) {
   if (shouldPlayWhenReady()) return;
+  const auto playingPeriodHolder = queue->getPlayingPeriod();
+  if (playingPeriodHolder == nullptr) return;
+  const auto trackSelectorResult = playingPeriodHolder->getTrackSelectorResult();
+  // The distance from the keyframe the seek starts at to the target. The renderer anchors it to the
+  // timestamp of its first input sample, which is what makes the target detectable even when the
+  // demuxer or decoder rebases timestamps after a seek.
+  int64_t decodeSpanUs = Definitions::kTimeUnset;
+  if (const auto mediaPeriod = playingPeriodHolder->getMediaPeriod(); mediaPeriod != nullptr) {
+    const int64_t rawKeyframeUs = mediaPeriod->getAdjustedSeekPositionUs(
+            positionUs, SeekParameters(std::numeric_limits<int64_t>::max(), 0));
+    const int64_t keyframeUs = std::max<int64_t>(0, rawKeyframeUs);
+    if (keyframeUs <= positionUs) {
+      decodeSpanUs = positionUs - keyframeUs;
+    }
+  }
+  bool hasVideo = false;
+  for (size_t index = 0; index < renderers.size(); ++index) {
+    if (!trackSelectorResult->isEnabled(index) || !isRendererEnabled(renderers[index])) {
+      continue;
+    }
+    if (auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderers[index]);
+        video != nullptr) {
+      // The renderer presents the first decoded picture (the keyframe before the target) and then
+      // waits for the first picture at or after the target; see DecodeVideoRenderer's preview mode.
+      video->setPausedSeekPreview(true, decodeSpanUs);
+      hasVideo = true;
+    }
+  }
+  if (!hasVideo) {
+    // There is no picture to preview, and starting the audio renderers while paused would only make
+    // a short burst of sound.
+    return;
+  }
   pausedSeekPreviewPending = true;
   pausedSeekPreviewPositionUs = positionUs;
-  pausedSeekPreviewDeadlineMs = SystemClock::CurrentTimeMillis() + 120;
-  startRenderers();
+  // A scrubbing seek lands on a keyframe, so it needs only one decode. A precise paused seek may
+  // have to decode the whole group of pictures up to the target; the longer deadline lets it finish
+  // instead of leaving the last intermediate frame on screen, even for a 4K source whose group is
+  // several seconds long.
+  const int64_t deadlineMs =
+          scrubbingModeEnabled.load(std::memory_order_acquire) ? 1000 : 4000;
+  pausedSeekPreviewDeadlineMs = SystemClock::CurrentTimeMillis() + deadlineMs;
+  isRebuffering = false;
+  // Start everything except audio: the picture and the subtitles should follow the seek, the sound
+  // must stay silent while the player is paused. The media clock is deliberately not started, so the
+  // renderer position stays at the seek target while the decoder catches up.
+  for (size_t index = 0; index < renderers.size(); ++index) {
+    if (!trackSelectorResult->isEnabled(index) || !isRendererEnabled(renderers[index])) {
+      continue;
+    }
+    if (renderers[index]->getMediaType() == MediaType::kMediaTypeAudio) {
+      continue;
+    }
+    renderers[index]->start();
+  }
 }
 
 void AvLivePlayer::finishPausedSeekPreview() {
   if (!pausedSeekPreviewPending) return;
   if (shouldPlayWhenReady()) {
-    pausedSeekPreviewPending = false;
+    cancelPausedSeekPreview();
     return;
   }
-  if (SystemClock::CurrentTimeMillis() < pausedSeekPreviewDeadlineMs) {
+  if (seekRequests.hasPending()) {
+    // A newer pointer position is waiting. Abort this preview instead of decoding to an exact frame
+    // the user has already scrubbed away from; the playback thread handles the new target next.
+    pausedSeekPreviewPending = false;
+    for (const auto& renderer: renderers) {
+      if (auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderer); video != nullptr) {
+        video->setPausedSeekPreview(false);
+      }
+    }
+    stopRenderers();
+    resetRendererPosition(pausedSeekPreviewPositionUs);
+    playbackInfo.positionUs = pausedSeekPreviewPositionUs;
+    return;
+  }
+  bool targetRendered = false;
+  for (const auto& renderer: renderers) {
+    const auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderer);
+    if (video != nullptr && video->isPausedSeekPreviewFinished()) {
+      targetRendered = true;
+      break;
+    }
+  }
+  if (!targetRendered && SystemClock::CurrentTimeMillis() < pausedSeekPreviewDeadlineMs) {
+    // The decoder is still walking from the keyframe towards the target. Poll at the display rate,
+    // not at the seek rate: the next pointer position replaces this preview instead of queueing
+    // another one.
     msgHandler->sendEmptyMessageAtTime(MSG_DO_SOME_WORK,
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(16));
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(8));
     return;
   }
   pausedSeekPreviewPending = false;
+  for (const auto& renderer: renderers) {
+    if (auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderer); video != nullptr) {
+      video->setPausedSeekPreview(false);
+    }
+  }
   stopRenderers();
   resetRendererPosition(pausedSeekPreviewPositionUs);
   playbackInfo.positionUs = pausedSeekPreviewPositionUs;
+}
+
+void AvLivePlayer::cancelPausedSeekPreview() {
+  if (!pausedSeekPreviewPending) {
+    return;
+  }
+  pausedSeekPreviewPending = false;
+  for (const auto& renderer: renderers) {
+    if (auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderer); video != nullptr) {
+      video->setPausedSeekPreview(false);
+    }
+  }
 }
 
 void AvLivePlayer::resetRendererPosition(const int64_t positionUs) {
@@ -3038,6 +3199,7 @@ void AvLivePlayer::resetInternal(const bool resetRenderers,
   const bool releaseMediaSourceList,
   bool resetError) {
   msgHandler->removeMessages(MSG_DO_SOME_WORK);
+  cancelPausedSeekPreview();
   updateRebufferingState(/* isRebuffering= */ false, /* resetLastRebufferRealtimeMs= */ true);
   mediaClock->stop();
   rendererPositionUs = 0;

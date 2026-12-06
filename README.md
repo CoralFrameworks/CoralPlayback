@@ -37,6 +37,13 @@ scripts/                the bootstrap tools that fetch the dependency repositori
 creates: it builds the renderers for the selected tracks, owns the playback thread and exposes the
 media source, subtitle, volume and event-listener API.
 
+Interactive seeking is optimized for a dragged seek bar. `seekTo` coalesces high-frequency requests
+to the newest position, and `setScrubbingModeEnabled(true)` lets a paused seek land on the previous
+keyframe instead of decoding the whole group of pictures. `DecodeVideoRenderer` presents that
+keyframe first, decodes through the group without presenting it, and then presents the first frame at
+or after the target. The application leaves scrubbing mode and issues one final exact seek when the
+pointer is released. See the "Paused scrubbing" section of the product README for the full pipeline.
+
 Video presentation is the effect graph:
 
 ```

@@ -93,6 +93,28 @@ public:
     return "DecodeVideoRenderer";
   }
 
+  /**
+   * Switches the renderer into the two-picture paused-seek preview.
+   *
+   * <p>While active the first decoded picture after the seek is presented even when the sample queue
+   * flagged it as discard: it is the keyframe at or before the target, and showing it immediately is
+   * what makes a paused seek feel instant. Every picture between that keyframe and the target is then
+   * decoded but not presented, and the first picture at or after the target is presented and ends the
+   * preview. The result is "nearest keyframe first, exact frame second" without painting a
+   * fast-forward of the whole group of pictures.
+   */
+  void setPausedSeekPreview(bool active, int64_t decodeSpanUs = Definitions::kTimeUnset);
+
+  /**
+   * Whether the paused-seek preview has already presented the picture at or after its target.
+   *
+   * <p>Returns true when no preview is active, so a caller can use it as the completion test without
+   * tracking the mode separately.
+   */
+  [[nodiscard]] bool isPausedSeekPreviewFinished() const {
+    return !mPausedSeekPreviewActive || mPausedSeekTargetRendered;
+  }
+
 protected:
   void onEnabled(bool joining, bool mayRenderStartOfStream) override;
 
@@ -399,6 +421,17 @@ private:
   /** Presentation time of the last rendered frame, in microseconds. */
   int64_t mLastRenderedTimeUs;
   bool mWaitingForFirstSampleInFormat;
+
+  /** Paused seek preview state; see setPausedSeekPreview(). */
+  bool mPausedSeekPreviewActive = false;
+  bool mPausedSeekKeyframeRendered = false;
+  bool mPausedSeekTargetRendered = false;
+  /** The decode distance from the keyframe to the target, or kTimeUnset when unknown. */
+  int64_t mPausedSeekDecodeSpanUs = Definitions::kTimeUnset;
+  /** The timestamp of the first input sample of the preview, once the queue delivers it. */
+  int64_t mPausedSeekFirstInputUs = Definitions::kTimeUnset;
+  /** The target in the decoder's own timestamp base, derived from the first input and the span. */
+  int64_t mPausedSeekTargetTimeUs = Definitions::kTimeUnset;
 
   bool mInputStreamEnded;
   bool mOutputStreamEnded;

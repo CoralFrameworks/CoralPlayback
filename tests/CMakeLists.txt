@@ -59,6 +59,8 @@ add_executable(${TARGET}
     test_MetadataRenderer.cpp
     test_LottieOverlayNode.cpp
     test_TextRenderer.cpp
+    test_PausedSeekScrub.cpp
+    test_SeekRequestCoalescer.cpp
     test_ThumbnailCache.cpp
     test_ThumbnailProvider.cpp
     test_ProgressiveMediaSource.cpp
@@ -114,7 +116,9 @@ if (APPLE)
   # The Apple bridge: the IOSurface wrapper, the output factory and the IOSurface output node. The
   # platform headers come from `effect_apple`, which `playback` links publicly.
   target_sources(${TARGET} PRIVATE test_AppleOutputBinding.cpp)
-  target_link_libraries(${TARGET} PRIVATE effect_apple "-framework CoreVideo")
+  # AppleIOSurfaceGL.mm uses the OpenGL entry points directly, and effect_apple records them as
+  # unresolved; the executable is the one that has to bring in the framework.
+  target_link_libraries(${TARGET} PRIVATE effect_apple "-framework CoreVideo" "-framework OpenGL")
 endif ()
 
 set_target_properties(${TARGET} PROPERTIES FOLDER Tests)

@@ -37,6 +37,7 @@
 #include <coral/core/event/EventThread.h>
 
 #include "MediaPeriodQueue.h"
+#include "SeekRequestCoalescer.h"
 
 #include <atomic>
 #include <functional>
@@ -227,6 +228,16 @@ public:
   void seekTo(int64_t timeUs) override;
 
   void seekToDefaultPosition() override;
+
+  /**
+   * Enables the scrubbing mode used while a paused seek bar is dragged.
+   *
+   * <p>A position seek may land on a close keyframe at or before the target instead of decoding the
+   * whole group of pictures up to it. The picture can then follow the pointer at the speed of a
+   * keyframe seek, and the application leaves the mode and seeks precisely once the pointer is
+   * released. Window and default-position seeks are unaffected.
+   */
+  void setScrubbingModeEnabled(bool enabled) override;
 
   void setPlaybackParameters(const Parameters& parameters) override;
 
@@ -497,13 +508,15 @@ private:
   void setMediaItemInternal(const std::shared_ptr<MediaSource>& mediaSource);
 
   int64_t seekToPeriodPosition(
-    const MediaPeriodId& periodId, int64_t periodPositionUs, bool forceBufferingState);
+    const MediaPeriodId& periodId, int64_t periodPositionUs, bool forceBufferingState,
+    bool allowScrubSnap = false);
 
-  int64_t seekToPeriodPosition(
+  int64_t seekToPeriodPositionInternal(
     const MediaPeriodId& periodId,
     int64_t periodPositionUs,
     bool forceDisableRenderers,
-    bool forceBufferingState);
+    bool forceBufferingState,
+    bool allowScrubSnap);
 
   void resetRendererPosition(int64_t positionUs);
 
@@ -580,8 +593,11 @@ private:
   /** Starts a short render pass so a paused seek presents the frame at the seek position. */
   void beginPausedSeekPreview(int64_t positionUs);
 
-  /** Stops the paused seek render pass once a frame has had time to reach the sink. */
+  /** Stops the paused seek render pass once the target frame has reached the sink. */
   void finishPausedSeekPreview();
+
+  /** Abandons a paused seek preview without moving the renderer position. */
+  void cancelPausedSeekPreview();
 
   void stopRenderers() const;
 
@@ -623,6 +639,11 @@ private:
   void sendParametersChangedInternal(const Parameters& parameters, bool acknowledgeCommand);
 
   bool shouldPlayWhenReady() const { return playbackInfo.playWhenReady; }
+
+  /** The newest position seek, shared between the application and the playback thread. */
+  SeekRequestCoalescer seekRequests;
+  /** True while a paused seek bar is dragged; position seeks land on keyframes. */
+  std::atomic_bool scrubbingModeEnabled { false };
 
   bool pausedSeekPreviewPending = false;
   int64_t pausedSeekPreviewPositionUs = 0;

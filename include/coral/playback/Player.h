@@ -542,6 +542,20 @@ public:
   virtual void seekTo(int64_t positionUs) = 0;
 
   /**
+   * Enables or disables scrubbing mode.
+   *
+   * <p>While enabled and paused, position seeks may land on the closest keyframe at or before the
+   * requested position instead of decoding the whole group of pictures up to it. This is the cheap
+   * preview a seek bar uses while the pointer is being dragged: the application leaves scrubbing
+   * mode and seeks once to the final position when the pointer is released, and that seek is exact.
+   *
+   * <p>The default implementation ignores the request, for a player that has no cheaper seek.
+   */
+  virtual void setScrubbingModeEnabled(bool enabled) {
+    static_cast<void>(enabled);
+  }
+
+  /**
    * Seeks to the default position of the current {@link MediaItem}.
    *
    * <p>Mirrors ExoPlayer's {@code Player.seekToDefaultPosition}: the default position depends on the

@@ -20,12 +20,26 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <map>
 #include <stdexcept>
 #include <thread>
 
 namespace coral {
 namespace {
+
+/** Sets or clears a process environment variable on every test platform. */
+void setTestEnvironment(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value);
+#else
+  if (value == nullptr || value[0] == '\0') {
+    (void) unsetenv(name);
+  } else {
+    (void) setenv(name, value, 1);
+  }
+#endif
+}
 
 DashRepresentation makeRepresentation() {
   DashRepresentation representation;
@@ -385,7 +399,7 @@ TEST(DashChunkSourceTest, DispatchesManifestEventsAtPeriodCreation) {
   auto factory = [](const std::string&) {
     return std::make_shared<AVByteArrayDataSource>(test::buildMp4(2));
   };
-  _putenv_s("CORAL_USE_DASH_CHUNK_CORE", "1");
+  setTestEnvironment("CORAL_USE_DASH_CHUNK_CORE", "1");
   auto source = std::make_shared<DashPeriodMediaSource>(
       MediaItem::fromUrl("memory://dash.mpd"),
       std::vector<DashRepresentation>{representation}, factory, nullptr, false,
@@ -406,7 +420,7 @@ TEST(DashChunkSourceTest, DispatchesManifestEventsAtPeriodCreation) {
   EXPECT_GE(listener->count, 1);
   period->release();
   source->releaseSource(caller);
-  _putenv_s("CORAL_USE_DASH_CHUNK_CORE", "");
+  setTestEnvironment("CORAL_USE_DASH_CHUNK_CORE", "");
 }
 
 TEST(DashChunkSourceTest, DispatchesEmsgToTheSourceListener) {
@@ -444,7 +458,7 @@ TEST(DashChunkSourceTest, DispatchesEmsgToTheSourceListener) {
   auto factory = [data](const std::string&) {
     return std::make_shared<AVByteArrayDataSource>(data);
   };
-  _putenv_s("CORAL_USE_DASH_CHUNK_CORE", "1");
+  setTestEnvironment("CORAL_USE_DASH_CHUNK_CORE", "1");
   auto source = std::make_shared<DashPeriodMediaSource>(
       MediaItem::fromUrl("memory://dash.mpd"),
       std::vector<DashRepresentation>{representation}, factory);
@@ -466,7 +480,7 @@ TEST(DashChunkSourceTest, DispatchesEmsgToTheSourceListener) {
   EXPECT_GE(listener->count, 1);
   period->release();
   source->releaseSource(caller);
-  _putenv_s("CORAL_USE_DASH_CHUNK_CORE", "");
+  setTestEnvironment("CORAL_USE_DASH_CHUNK_CORE", "");
 }
 
 TEST(DashChunkSourceTest, FallsBackWhenTheFirstBaseUrlFailsMidRead) {

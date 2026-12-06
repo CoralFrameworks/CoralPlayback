@@ -182,6 +182,17 @@ bool DecodeVideoRenderer::isEnded() {
   return mOutputStreamEnded;
 }
 
+void DecodeVideoRenderer::setPausedSeekPreview(const bool active, const int64_t decodeSpanUs) {
+  mPausedSeekPreviewActive = active;
+  if (active) {
+    mPausedSeekKeyframeRendered = false;
+    mPausedSeekTargetRendered = false;
+    mPausedSeekDecodeSpanUs = decodeSpanUs;
+    mPausedSeekFirstInputUs = Definitions::kTimeUnset;
+    mPausedSeekTargetTimeUs = Definitions::kTimeUnset;
+  }
+}
+
 SelectionCapabilities::Capabilities
 DecodeVideoRenderer::supportsFormat(const std::shared_ptr<MediaFormat>& format) {
   if (!format->isVideo()) {
@@ -343,7 +354,19 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
 }
 
 void DecodeVideoRenderer::onQueueInputBuffer(const std::shared_ptr<AVPacketBuffer>& buffer) {
-  // do nothing
+  if (!mPausedSeekPreviewActive) {
+    return;
+  }
+  if (mPausedSeekFirstInputUs == Definitions::kTimeUnset) {
+    // The seek target is expressed in the player's timeline, but a demuxer may rebase the samples
+    // it reads after a seek (Matroska does, for example) and a decoder may rebase its output again.
+    // Anchoring the target to the first queued sample plus the known keyframe-to-target distance
+    // makes the comparison independent of both bases.
+    mPausedSeekFirstInputUs = buffer->timeUs();
+    if (mPausedSeekDecodeSpanUs != Definitions::kTimeUnset) {
+      mPausedSeekTargetTimeUs = mPausedSeekFirstInputUs + mPausedSeekDecodeSpanUs;
+    }
+  }
 }
 
 void DecodeVideoRenderer::onProcessedOutputBuffer(int64_t presentationTimeUs) {
@@ -777,6 +800,45 @@ bool DecodeVideoRenderer::drainOutputBuffer(int64_t positionUs, int64_t elapsedR
 bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapsedRealtimeUs) {
   if (initialPositionUs == Definitions::kTimeUnset) {
     initialPositionUs = positionUs;
+  }
+
+  // Paused seek preview: show the nearest keyframe at once, decode through the group of pictures
+  // without painting it, then replace the keyframe with the exact frame at the target.
+  if (mPausedSeekPreviewActive) {
+    const int64_t bufferPresentationTimeUs = mOutputBuffer->timeUs();
+    const int64_t presentationTimeUs = bufferPresentationTimeUs - mOutputStreamOffsetUs;
+    auto format = mFormatQueue->pollFloor(presentationTimeUs);
+    if (format != nullptr) {
+      mOutputFormat = std::move(format);
+    }
+    const bool firstPicture = !mPausedSeekKeyframeRendered;
+    // Compare against the target expressed in the decoder's own timestamp base when the seek path
+    // supplied the keyframe-to-target distance. The raw reset position is the fallback for a decoder
+    // that preserves the timeline timestamps; the discard flag is the last resort because not every
+    // decoder propagates the sample flag to its output buffer.
+    const bool reachesTarget = mPausedSeekTargetTimeUs != Definitions::kTimeUnset
+            ? bufferPresentationTimeUs >= mPausedSeekTargetTimeUs
+            : (bufferPresentationTimeUs >= positionUs || !mOutputBuffer->isDiscard());
+    if (firstPicture || (!mPausedSeekTargetRendered && reachesTarget)) {
+      mPausedSeekKeyframeRendered = true;
+      if (reachesTarget) {
+        mPausedSeekTargetRendered = true;
+      }
+      // A demuxer that rebases the samples it reads after a seek also rebases the picture's media
+      // position. Restore it from the reset target so the sink, the effect graph, subtitles and the
+      // preview all see the timeline the application asked for.
+      const int64_t mediaOffsetUs = mPausedSeekTargetTimeUs != Definitions::kTimeUnset
+              ? positionUs - mPausedSeekTargetTimeUs
+              : 0;
+      renderOutputBuffer(std::move(mOutputBuffer), presentationTimeUs + mediaOffsetUs, mOutputFormat);
+      mOutputBuffer = nullptr;
+      return true;
+    }
+    // A picture between the keyframe and the target: it still has to be decoded (the target depends
+    // on it) but presenting it would look like fast-forwarding while the pointer is still.
+    discardOutputBuffer(std::move(mOutputBuffer));
+    mOutputBuffer = nullptr;
+    return true;
   }
 
   // A pull-model sink (Android SurfaceTexture) has already put the frame in front of its consumer.
