@@ -54,7 +54,11 @@ struct AppleThumbnailProvider::State {
       NSURL* const fileUrl = [NSURL fileURLWithPath:[NSString stringWithUTF8String:url.c_str()]];
       AVURLAsset* const asset = [AVURLAsset URLAssetWithURL:fileUrl options:nil];
       AVAssetImageGenerator* const generator = [[AVAssetImageGenerator alloc] initWithAsset:asset];
-      generator.appliesPreferredTrackTransform = YES;
+      // Keep the encoder's frame orientation here. The host applies the container's rotation once
+      // (MediaFormat::getRotation on macOS, the Media Foundation rotation on Windows); asking
+      // AVFoundation to apply the preferred transform as well rotates every portrait phone video
+      // twice, which is the 90-degree counterclockwise thumbnail this fixes.
+      generator.appliesPreferredTrackTransform = NO;
       generator.maximumSize = CGSizeMake(maxWidth, maxHeight);
 
       while (true) {
