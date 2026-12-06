@@ -295,10 +295,11 @@ void AppleVideoFrameSink::setEngineBackend(const EffectBackend backend) {
 }
 
 PixelFormat AppleVideoFrameSink::processFormat() const {
-  // The input node imports NV12 as two planes on Metal. On the OpenGL/ES compatibility backend the
-  // decoder converts to BGRA and the node samples one texture, so no conversion ring is needed.
-  return mState->backend == EffectBackend::Metal ? PixelFormat::kFormatNV12
-                                                 : PixelFormat::kFormatBGRA;
+  // Ask VideoToolbox for display-referred BGRA. That is the conversion AVFoundation itself uses for
+  // a frame grab (and what the CPU frame sink path receives as SDR-looking pixels); keeping the
+  // custom HLG/PQ shader out of this path avoids the oversaturated reds/greens it produced on HDR10
+  // displays. BGRA is one plane, so the Metal IOSurface import is still zero-copy.
+  return PixelFormat::kFormatBGRA;
 }
 
 void AppleVideoFrameSink::setInputFormat(const std::shared_ptr<MediaFormat>& format) {
@@ -340,8 +341,14 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
       frame->release();
       return false;
     }
-    const PixelBufferView view = makeView(surface, width, height, positionUs, color,
-                                          retainPixelBuffer(source));
+    PixelBufferView view = makeView(surface, width, height, positionUs, color,
+                                    retainPixelBuffer(source));
+    // VideoToolbox's 32BGRA output is display-referred SDR; do not run the HLG/PQ tone mapper over
+    // it again. The UI compositor owns the final display conversion.
+    view.bt709 = true;
+    view.bt2020 = false;
+    view.hdr = false;
+    view.fullRange = true;
     if (mState->input->submit(view) != EffectResult::Success) {
       mState->dropped.fetch_add(1, std::memory_order_relaxed);
       frame->release();
