@@ -98,6 +98,11 @@ public:
 
   [[nodiscard]] bool isValid() const override;
 
+  /** The handle `getInstance()` returns is an `IOSurfaceRef`. */
+  [[nodiscard]] coral::FrameSurfaceKind kind() const override {
+    return coral::FrameSurfaceKind::IOSurface;
+  }
+
   /** Does nothing: an IOSurface's size is fixed at creation. */
   void setDefaultBufferSize(int width, int height) override;
 
