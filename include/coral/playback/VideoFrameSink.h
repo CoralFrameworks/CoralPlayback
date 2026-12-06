@@ -22,6 +22,7 @@
 #include <coral/media/Types.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 namespace coral {
@@ -118,6 +119,18 @@ public:
   /** Whether the last submitted frame used the platform's zero-copy path. */
   [[nodiscard]] virtual bool isZeroCopy() const {
     return false;
+  }
+
+  /**
+   * Optional observer for the decoded platform frame before the effect graph consumes it.
+   *
+   * <p>The callback receives a retained platform pixel buffer (a CVPixelBuffer on Apple) and the
+   * media position; the observer must release it. It runs on the decoder/render thread. Platforms
+   * that have no such object ignore it.
+   */
+  virtual void setDecodedFrameCallback(
+          std::function<void(void* nativePixelBuffer, int64_t positionUs)> callback) {
+    static_cast<void>(callback);
   }
 };
 

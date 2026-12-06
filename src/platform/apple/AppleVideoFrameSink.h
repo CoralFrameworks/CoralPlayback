@@ -53,6 +53,9 @@ public:
 
   void setInputFormat(const std::shared_ptr<MediaFormat>& format) override;
 
+  void setDecodedFrameCallback(
+          std::function<void(void* nativePixelBuffer, int64_t positionUs)> callback) override;
+
   void setEngineBackend(EffectBackend backend) override;
 
   /**

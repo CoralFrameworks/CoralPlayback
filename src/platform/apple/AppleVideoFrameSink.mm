@@ -189,6 +189,7 @@ struct AppleVideoFrameSink::State {
   VTPixelTransferSessionRef transfer = nullptr;
   std::vector<Slot> slots;
   mutable std::mutex mutex;
+  std::function<void(void*, int64_t)> decodedFrameCallback;
   std::atomic<uint64_t> submitted { 0 };
   std::atomic<uint64_t> direct { 0 };
   std::atomic<uint64_t> converted { 0 };
@@ -302,6 +303,12 @@ PixelFormat AppleVideoFrameSink::processFormat() const {
   return PixelFormat::kFormatBGRA;
 }
 
+void AppleVideoFrameSink::setDecodedFrameCallback(
+        std::function<void(void*, int64_t)> callback) {
+  if (mState == nullptr) return;
+  mState->decodedFrameCallback = std::move(callback);
+}
+
 void AppleVideoFrameSink::setInputFormat(const std::shared_ptr<MediaFormat>& format) {
   // The conversion slots are sized from the aggregate's width/height, which the application takes
   // from the track. A mid-stream size change is rare and currently drops frames with one warning.
@@ -329,6 +336,11 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
   }
 
   const auto color = frame->getColorInfo();
+
+  if (mState->decodedFrameCallback) {
+    CVPixelBufferRetain(source);
+    mState->decodedFrameCallback(source, positionUs);
+  }
 
   if (isBgra(source)) {
     // The decoder already produced the layout the input imports; publish its own surface and keep
