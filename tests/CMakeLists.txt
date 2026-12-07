@@ -75,6 +75,7 @@ add_executable(${TARGET}
     test_VideoFrameConverter.cpp
     test_VideoColorInfo.cpp
     test_VideoFrameSink.cpp
+    test_VideoFrameReleaseHelper.cpp
     test_VideoLayoutPass.cpp
 )
 

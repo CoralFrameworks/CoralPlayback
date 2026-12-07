@@ -132,6 +132,12 @@ void LivePlayer::enableVideoEffectPipeline(
   }
 }
 
+void LivePlayer::setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler) {
+  if (auto* player = dynamic_cast<AvLivePlayer*>(mImpl.get()); player != nullptr) {
+    player->setVideoFrameReleaseSampler(std::move(sampler));
+  }
+}
+
 bool LivePlayer::isVideoEffectPipelineEnabled() const {
   if (const auto* player = dynamic_cast<const AvLivePlayer*>(mImpl.get()); player != nullptr) {
     return player->isVideoEffectPipelineEnabled();

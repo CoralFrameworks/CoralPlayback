@@ -53,6 +53,7 @@ class TextRenderer;
 class EffectEngine;
 class VideoEffectGraph;
 class VideoOutputNodeFactory;
+class VsyncSampler;
 struct LottieOverlayConfig;
 struct VideoEffectInput;
 
@@ -93,6 +94,9 @@ public:
   [[nodiscard]] bool isVideoEffectPipelineEnabled() const noexcept {
     return videoEffectGraph != nullptr;
   }
+
+  /** Installs a VSync source on every video renderer in this player. */
+  void setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler);
 
   [[nodiscard]] const std::shared_ptr<EffectEngine>& getEffectEngine() const noexcept {
     return effectEngine;

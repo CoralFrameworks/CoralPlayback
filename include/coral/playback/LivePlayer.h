@@ -37,6 +37,8 @@ class VideoSurface;
  * LivePlayer offers a playback interface for playback that's sufficient for the
  * implementation of playback controllers and playback user interfaces.
  */
+class VsyncSampler;
+
 class LivePlayer : public Player {
 public:
   /**
@@ -87,6 +89,14 @@ public:
   static std::unique_ptr<LivePlayer> create(const std::shared_ptr<MediaItem>& mediaItem,
                                             const Configuration& configuration,
                                             const std::shared_ptr<MediaSourceFactory>& factory);
+
+  /**
+   * Installs the display VSync source used by the video renderer's release helper.
+   *
+   * <p>A UI that has a platform display link passes its sampler here; a headless player leaves it
+   * null and keeps the timestamp smoothing without VSync snapping.
+   */
+  void setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler);
 
   /** Creates a player through a platform-owned pipeline, or null when the backend declines. */
   static std::unique_ptr<LivePlayer> create(const std::shared_ptr<MediaItem>& mediaItem,

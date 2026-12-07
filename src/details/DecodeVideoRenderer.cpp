@@ -60,6 +60,7 @@ DecodeVideoRenderer::DecodeVideoRenderer()
   clearReportedVideoSize();
   flagsOnlyBuffer = AVPacketBuffer::newFlagsOnlyInstance();
   mFormatQueue = std::make_unique<TimedFormatQueue>();
+  mFrameReleaseHelper = std::make_unique<VideoFrameReleaseHelper>();
 }
 
 DecodeVideoRenderer::~DecodeVideoRenderer() {
@@ -208,6 +209,11 @@ void DecodeVideoRenderer::onEnabled(bool joining, bool mayRenderStartOfStream) {
 }
 
 void DecodeVideoRenderer::onPositionReset(int64_t positionUs, bool joining) {
+  mFrameReleaseHelper->onPositionReset();
+  mFrameIndex = 0;
+  mCurrentFrameIndex = -1;
+  mCurrentFrameDurationNs = -1;
+  mLastFramePresentationUs = -1;
   mInputStreamEnded = false;
   mOutputStreamEnded = false;
   clearRenderedFirstFrame();
@@ -228,6 +234,7 @@ void DecodeVideoRenderer::onPositionReset(int64_t positionUs, bool joining) {
 }
 
 void DecodeVideoRenderer::onStarted() {
+  mFrameReleaseHelper->onStarted();
   mDroppedFrames = 0;
   mDroppedFrameAccumulationStartTimeMs = SystemClock::CurrentTimeMillis();
   mLastRenderTimeUs =
@@ -236,12 +243,18 @@ void DecodeVideoRenderer::onStarted() {
 }
 
 void DecodeVideoRenderer::onStopped() {
+  mFrameReleaseHelper->onStopped();
   mJoiningDeadlineMs = Definitions::kTimeUnset;
   mCatchUpDeadlineMs = Definitions::kTimeUnset;
   maybeNotifyDroppedFrames();
 }
 
 void DecodeVideoRenderer::onDisabled() {
+  mFrameReleaseHelper->onPositionReset();
+  mFrameIndex = 0;
+  mCurrentFrameIndex = -1;
+  mCurrentFrameDurationNs = -1;
+  mLastFramePresentationUs = -1;
   mInputFormat.reset();
   mCatchUpDeadlineMs = Definitions::kTimeUnset;
   mLastRenderedTimeUs = Definitions::kTimeUnset;
@@ -575,6 +588,10 @@ void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<AVPixelBuffer> fram
   }
 }
 
+void DecodeVideoRenderer::setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler) {
+  if (mFrameReleaseHelper != nullptr) mFrameReleaseHelper->setVsyncSampler(std::move(sampler));
+}
+
 void DecodeVideoRenderer::setOutputSurface(const std::shared_ptr<VideoSurface>& surface) {
   if (mVideoEffectGraph != nullptr) {
     // Presentation belongs to the graph's output node; the decoder surface comes from the effect
@@ -877,6 +894,24 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
     mOutputFormat = std::move(format);
   }
 
+  // processOutputBuffer() runs once per playback loop while the buffer waits for its release
+  // time, so the frame index and duration belong to the output buffer, not to this call. Reusing
+  // them is also what makes the helper's repeated refinement of the same frame meaningful.
+  if (bufferPresentationTimeUs != mLastFramePresentationUs) {
+    mCurrentFrameIndex = mFrameIndex++;
+    int64_t durationNs = VideoFrameReleaseHelper::kTimeUnset;
+    if (mInputFormat != nullptr && mInputFormat->getFrameRate() > 0) {
+      durationNs = 1'000'000'000 / mInputFormat->getFrameRate();
+    } else if (mLastFramePresentationUs != -1 &&
+               bufferPresentationTimeUs > mLastFramePresentationUs) {
+      durationNs = (bufferPresentationTimeUs - mLastFramePresentationUs) * 1000;
+    }
+    mCurrentFrameDurationNs = durationNs;
+    mLastFramePresentationUs = bufferPresentationTimeUs;
+  }
+  const int64_t frameIndex = mCurrentFrameIndex;
+  const int64_t frameDurationNs = mCurrentFrameDurationNs;
+
   int64_t elapsedRealtimeNowUs =
     SystemClock::CurrentTimeMillis() * Definitions::kMicrosPerMillisecond;
   int64_t elapsedSinceLastRenderUs = elapsedRealtimeNowUs - mLastRenderTimeUs;
@@ -899,6 +934,18 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
 
   if (!isStarted || initialPositionUs == positionUs) {
     return false;
+  }
+
+  // ExoPlayer's VideoFrameReleaseHelper equivalent: smooth the release timestamp over the frame
+  // cadence, then snap it to the display VSync. The adjusted early time drives the same drop and
+  // scheduling checks below, so a frame is handed to the graph just before the refresh that will
+  // show it instead of at an arbitrary point in the refresh interval.
+  if (mFrameReleaseHelper != nullptr) {
+    const int64_t systemTimeNs = SystemClock::CurrentTimeNanos();
+    const int64_t adjustedReleaseTimeNs = mFrameReleaseHelper->adjustReleaseTime(
+            systemTimeNs + earlyUs * 1000, bufferPresentationTimeUs, frameDurationNs,
+            frameIndex);
+    earlyUs = (adjustedReleaseTimeNs - systemTimeNs) / 1000;
   }
 
   if (shouldDropBuffersToKeyframe(earlyUs) && maybeDropBuffersToKeyframe(positionUs)) {
@@ -1031,6 +1078,7 @@ bool DecodeVideoRenderer::isBufferVeryLate(int64_t earlyUs) {
 
 void DecodeVideoRenderer::setOperatingRate(float operatingRate) {
   Renderer::setOperatingRate(operatingRate);
+  if (mFrameReleaseHelper != nullptr) mFrameReleaseHelper->setPlaybackSpeed(operatingRate);
 }
 
 } // namespace coral

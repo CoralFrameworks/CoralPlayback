@@ -195,6 +195,15 @@ AvLivePlayer::~AvLivePlayer() {
   clearRendererListeners();
 }
 
+void AvLivePlayer::setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler) {
+  for (const auto& renderer: renderers) {
+    if (auto video = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderer);
+        video != nullptr) {
+      video->setVideoFrameReleaseSampler(sampler);
+    }
+  }
+}
+
 void AvLivePlayer::enableVideoEffectPipeline(const std::shared_ptr<VideoOutputNodeFactory>& factory) {
   VideoEffectInput input;
   const auto node = VideoFrameInputNode::create(2, 2, 8);

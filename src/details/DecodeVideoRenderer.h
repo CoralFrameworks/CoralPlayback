@@ -21,6 +21,7 @@
 #include "DecoderCounters.h"
 
 #include <coral/playback/TimedFormatQueue.h>
+#include <coral/playback/VideoFrameReleaseHelper.h>
 #include <coral/source/FormatHolder.h>
 #include <coral/codec/VideoFrameMetadataListener.h>
 #include <coral/codec/MediaCodec.h>
@@ -66,6 +67,15 @@ public:
   [[nodiscard]] bool hasVideoEffectGraph() const noexcept { return mVideoEffectGraph != nullptr; }
 
   void setOutputSurface(const std::shared_ptr<VideoSurface>& surface);
+
+  /**
+   * Installs the display VSync source used to align frame releases.
+   *
+   * <p>An application that wants ExoPlayer-style release pacing supplies the platform display
+   * sampler. Without one the renderer still smooths release timestamps but cannot snap them to a
+   * refresh.
+   */
+  void setVideoFrameReleaseSampler(std::shared_ptr<VsyncSampler> sampler);
 
   void setOperatingRate(float operatingRate) override;
 
@@ -386,6 +396,11 @@ private:
   int mMaxDroppedFramesToNotify;
 
   std::shared_ptr<AVPacketBuffer> flagsOnlyBuffer;
+  std::unique_ptr<VideoFrameReleaseHelper> mFrameReleaseHelper;
+  int64_t mFrameIndex = 0;
+  int64_t mCurrentFrameIndex = -1;
+  int64_t mCurrentFrameDurationNs = -1;
+  int64_t mLastFramePresentationUs = -1;
   std::shared_ptr<MediaFormat> mInputFormat;
   std::shared_ptr<DrmSession> mDrmSession;
   std::shared_ptr<MediaFormat> mOutputFormat;

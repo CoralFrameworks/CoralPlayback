@@ -335,6 +335,7 @@ set(PUBLIC_HDRS
     include/coral/playback/Tracks.h
     include/coral/playback/VideoColorInfo.h
     include/coral/playback/VideoFrameOutput.h
+    include/coral/playback/VideoFrameReleaseHelper.h
     include/coral/playback/VideoFrameSink.h
     include/coral/playback/VideoOutput.h
     include/coral/playback/Volume.h
@@ -479,6 +480,7 @@ set(SRCS
     src/details/LottieOverlayNode.h
     src/details/VideoFrameConverter.cpp
     src/details/VideoFrameConverter.h
+    src/details/VideoFrameReleaseHelper.cpp
     src/details/ImageRenderer.cpp
     src/details/ImageRenderer.h
     src/details/MediaPeriodHolder.cpp

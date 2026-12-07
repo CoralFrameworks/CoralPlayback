@@ -58,6 +58,18 @@ iOS return an IOSurface output (`AppleIOSurfaceOutputNode`) that Core Animation,
 encoder consumes without a CPU copy. A host without a window (tests, export) can return
 `ReadbackOutputNode` or `TextureOutputNode` instead.
 
+Frame release is paced by `VideoFrameReleaseHelper`, the C++ counterpart of ExoPlayer's helper of the
+same name. `DecodeVideoRenderer` smooths the release timestamp over the source frame cadence and
+snaps it to the display's VSync when a `VsyncSampler` is installed through
+`LivePlayer::setVideoFrameReleaseSampler`. A host with a display link (CoralUI exposes one through
+`Window::vsyncSample`) should install its sampler; a headless host leaves it null and keeps the
+timestamp smoothing without VSync alignment. The helper removes 1/4-refresh outliers and phase
+drift, but it does not change the source rate: 25 fps on a 60 Hz display still needs a 2/3 refresh
+pattern. A 50/100 Hz display mode or frame interpolation is required to remove that cadence. A UI host that
+owns the final presentation can combine the helper with `FrameTexture::setDeferredPresentation()`:
+publish the copied frame into the ring immediately and call `presentLatest()` at the adjusted
+target, which keeps an early frame from occupying an extra refresh.
+
 ## Building
 
 CoralPlayback is a standalone CMake project. Its dependency repositories are declared in `.gitmodules`
