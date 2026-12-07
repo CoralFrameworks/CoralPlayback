@@ -55,7 +55,9 @@ The last step is platform-specific, and `VideoOutputNodeFactory` is the seam: th
 the player a `VideoSurface`, and the factory returns the `EffectOutputNode` that receives the composed
 frames. The Windows bridge returns a swap-chain output; Android returns a surface output; macOS and
 iOS return an IOSurface output (`AppleIOSurfaceOutputNode`) that Core Animation, Metal or a video
-encoder consumes without a CPU copy. A host without a window (tests, export) can return
+encoder consumes without a CPU copy. The Apple node also has a ring mode used by CoralPlayer: it
+takes the producer slots of a CoralUI `FrameTexture`, writes each composed frame directly into the
+next slot, and publishes that slot after submission; there is no post-graph copy. A host without a window (tests, export) can return
 `ReadbackOutputNode` or `TextureOutputNode` instead.
 
 Frame release is paced by `VideoFrameReleaseHelper`, the C++ counterpart of ExoPlayer's helper of the
@@ -65,10 +67,9 @@ snaps it to the display's VSync when a `VsyncSampler` is installed through
 `Window::vsyncSample`) should install its sampler; a headless host leaves it null and keeps the
 timestamp smoothing without VSync alignment. The helper removes 1/4-refresh outliers and phase
 drift, but it does not change the source rate: 25 fps on a 60 Hz display still needs a 2/3 refresh
-pattern. A 50/100 Hz display mode or frame interpolation is required to remove that cadence. A UI host that
-owns the final presentation can combine the helper with `FrameTexture::setDeferredPresentation()`:
-publish the copied frame into the ring immediately and call `presentLatest()` at the adjusted
-target, which keeps an early frame from occupying an extra refresh.
+pattern. A 50/100 Hz display mode or frame interpolation is required to remove that cadence. A UI
+host can still use `FrameTexture::setDeferredPresentation()` and `presentLatest()` when it wants to
+hold an early frame instead of publishing it immediately.
 
 ## Building
 

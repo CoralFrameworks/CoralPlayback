@@ -330,6 +330,34 @@ TEST(AppleVideoOutputNodeFactoryTest, CreatesAnOutputForASurface) {
   EXPECT_TRUE(iosurfaceOutput->isReady());
 }
 
+TEST(AppleIOSurfaceOutputNodeTest, ARingExposesEverySlot) {
+  const auto a = AppleIOSurface::create(64, 48);
+  const auto b = AppleIOSurface::create(64, 48);
+  const auto c = AppleIOSurface::create(64, 48);
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  ASSERT_NE(c, nullptr);
+
+  const auto node = AppleIOSurfaceOutputNode::createRing(
+          { a->iosurface(), b->iosurface(), c->iosurface() }, 64, 48,
+          EffectPixelFormat::BGRA8);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(node->slotCount(), 3u);
+  EXPECT_NE(std::dynamic_pointer_cast<AppleIOSurfaceOutputNode>(
+          std::static_pointer_cast<EffectOutputNode>(node)), nullptr);
+  EXPECT_EQ(node->surface(), a->iosurface());
+  EXPECT_TRUE(node->isReady());
+}
+
+TEST(AppleIOSurfaceOutputNodeTest, ARingRejectsMismatchedSlots) {
+  const auto a = AppleIOSurface::create(64, 48);
+  const auto b = AppleIOSurface::create(32, 24);
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  EXPECT_EQ(AppleIOSurfaceOutputNode::createRing(
+          { a->iosurface(), b->iosurface() }, 64, 48, EffectPixelFormat::BGRA8), nullptr);
+}
+
 TEST(AppleVideoOutputNodeFactoryTest, ReportsTheSurfaceSize) {
   const auto surface = AppleIOSurface::create(320, 180);
   ASSERT_NE(surface, nullptr);
