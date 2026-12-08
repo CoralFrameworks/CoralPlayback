@@ -19,10 +19,11 @@
 namespace coral {
 
 DefaultMediaClock::DefaultMediaClock(PlaybackParametersListener* listener) noexcept
-    : listener(listener),
-      rendererClock(nullptr),
-      isUsingStandaloneClock(true),
-      standaloneClockStarted(false) {}
+  : listener(listener),
+    rendererClock(nullptr),
+    isUsingStandaloneClock(true),
+    standaloneClockStarted(false) {
+}
 
 DefaultMediaClock::~DefaultMediaClock() {
   listener = nullptr;
@@ -83,8 +84,9 @@ void DefaultMediaClock::setPlaybackParameters(const Parameters& parameters) {
 }
 
 const Parameters& DefaultMediaClock::getPlaybackParameters() const {
-  return rendererClock != nullptr ? rendererClock->getPlaybackParameters()
-                                  : standaloneClock.getPlaybackParameters();
+  return rendererClock != nullptr
+           ? rendererClock->getPlaybackParameters()
+           : standaloneClock.getPlaybackParameters();
 }
 
 void DefaultMediaClock::syncClocks(bool isReadingAhead) {
@@ -123,11 +125,12 @@ void DefaultMediaClock::syncClocks(bool isReadingAhead) {
 }
 
 bool DefaultMediaClock::shouldUseStandaloneClock(bool isReadingAhead) {
-  return rendererClockSource.lock() == nullptr ||
+  return rendererClock == nullptr ||
+         !rendererClock->hasUsableClock() ||
+         rendererClockSource.lock() == nullptr ||
          rendererClockSource.lock()->isEnded() ||
-         (
-             !rendererClockSource.lock()->isReady() &&
-             (isReadingAhead || rendererClockSource.lock()->hasReadStreamToEnd()));
+         (!rendererClockSource.lock()->isReady() &&
+          (isReadingAhead || rendererClockSource.lock()->hasReadStreamToEnd()));
 }
 
 } // namespace coral

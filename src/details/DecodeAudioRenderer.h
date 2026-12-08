@@ -48,7 +48,12 @@ public:
   explicit DecodeAudioRenderer(const std::shared_ptr<AudioOutputSink>& audioOutput) noexcept;
 
   /** Positive values delay audio, negative values advance it. Thread-safe. */
-  void setAudioDelayUs(int64_t delayUs) noexcept { audioDelayUs.store(delayUs, std::memory_order_release); }
+  void setAudioDelayUs(int64_t delayUs) noexcept {
+    audioDelayUs.store(delayUs, std::memory_order_release);
+    audioDelayPending.store(delayUs > 0, std::memory_order_release);
+    audioDelayStartMs.store(0, std::memory_order_release);
+    audioSkipRemainingUs.store(delayUs < 0 ? -delayUs : 0, std::memory_order_release);
+  }
 
   ~DecodeAudioRenderer() override;
 
@@ -63,6 +68,8 @@ public:
   bool isEnded() override;
 
   MediaClock* getMediaClock() override;
+
+  [[nodiscard]] bool hasUsableClock() const override;
 
   int64_t getPositionUs() override;
 
@@ -186,6 +193,10 @@ private:
 
   int64_t currentPositionUs;
   std::atomic<int64_t> audioDelayUs{ 0 };
+  std::atomic_bool audioDelayPending{ false };
+  std::atomic<int64_t> audioDelayStartMs{ 0 };
+  /** For a negative delay: samples still to drop before the sink starts. */
+  std::atomic<int64_t> audioSkipRemainingUs{ 0 };
   /**
    * The position the renderer was last reset to, which is also the seek target: output with an
    * earlier timestamp comes from the samples the sample queue decoded only to reach that target and

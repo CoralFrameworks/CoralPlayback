@@ -34,6 +34,14 @@ public:
   virtual int64_t getPositionUs() = 0;
 
   /**
+   * Whether this clock can currently provide a meaningful position.
+   *
+   * An audio clock whose output device never opened reports false; the player keeps using its
+   * standalone clock until the renderer becomes usable.
+   */
+  [[nodiscard]] virtual bool hasUsableClock() const { return true; }
+
+  /**
    * Attempts to set the playback parameters. The media clock may override the
    * speed if changing the playback parameters is not supported.
    *

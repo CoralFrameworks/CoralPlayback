@@ -22,6 +22,9 @@
 
 #include <coral/codec/MediaCodecFactory.h>
 #include <coral/media/Utilities.h>
+#if defined(CORAL_SUPPORTS_FFMPEG)
+#include <coral/ffcodec/FfmpegAudioCodecFactory.h>
+#endif
 #include <minilog/log.h>
 #include <coral/utils/api_level.h>
 
@@ -139,6 +142,14 @@ void DecodeAudioRenderer::render(int64_t positionUs, int64_t elapsedRealtimeUs) 
 }
 
 bool DecodeAudioRenderer::isReady() {
+  // Without an open output stream this renderer cannot provide a meaningful media position. Keeping
+  // it as the clock source leaves the player position at zero (for example on a guest with no audio
+  // endpoint) and freezes video after its first frame; let the player's standalone clock drive.
+  if (audioSink == nullptr || !audioSink->isOpen()) {
+    // There is no output to underrun or drain. Reporting unready here keeps the whole player in
+    // BUFFERING before video ever starts; the audio renderer is silent, not a reason to stall.
+    return true;
+  }
   // The sink consumes on the audio callback, not from render(), so both sides have to be reported:
   //
   //  * Audio to play: the queue holds frames, or the stream can supply them. When the queue runs dry
@@ -165,6 +176,10 @@ bool DecodeAudioRenderer::isEnded() {
 
 MediaClock* DecodeAudioRenderer::getMediaClock() {
   return this;
+}
+
+bool DecodeAudioRenderer::hasUsableClock() const {
+  return audioSink != nullptr && audioSink->isOpen();
 }
 
 int64_t DecodeAudioRenderer::getPositionUs() {
@@ -225,6 +240,11 @@ void DecodeAudioRenderer::onPositionReset(int64_t positionUs, bool joining) {
   // Everything the decoder outputs until it reaches the new position is decode-only output (see
   // drainOutputBuffer).
   discardUntilUs = positionUs;
+  const int64_t configuredAudioDelay = audioDelayUs.load(std::memory_order_acquire);
+  audioDelayPending.store(configuredAudioDelay > 0, std::memory_order_release);
+  audioDelayStartMs.store(0, std::memory_order_release);
+  audioSkipRemainingUs.store(configuredAudioDelay < 0 ? -configuredAudioDelay : 0,
+          std::memory_order_release);
   allowFirstBufferPositionDiscontinuity = true;
   allowPositionDiscontinuity = true;
   inputStreamEnded = false;
@@ -399,12 +419,62 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     return true;
   }
 
-  // The delay is applied to the timestamp the sink sees, not to the decoded samples: the media clock
-  // follows the sink's position, so a positive value makes audio arrive later relative to video. The
-  // discard watermark above uses the original timestamp so a shifted buffer cannot evade it.
+  // A positive audio delay must hold the samples, not merely shift their timestamps: the sink plays
+  // whatever it receives immediately, so a timestamp-only shift changes the media clock but not what
+  // the listener hears. The first output after a reset is held until the requested wall-clock delay
+  // has elapsed; the sink then opens and audio starts later than video.
   const int64_t audioDelay = audioDelayUs.load(std::memory_order_acquire);
-  int64_t sinkTimeUs = chunkTimeUs + audioDelay;
-  if (sinkTimeUs < 0) sinkTimeUs = 0;
+  if (audioDelay > 0 && audioDelayPending.load(std::memory_order_acquire)) {
+    int64_t startMs = audioDelayStartMs.load(std::memory_order_acquire);
+    const int64_t nowMs = SystemClock::CurrentTimeMillis();
+    if (startMs == 0) {
+      startMs = nowMs;
+      audioDelayStartMs.store(startMs, std::memory_order_release);
+    }
+    if (nowMs < startMs + audioDelay / 1000) {
+      // Keep the output buffer; the next render call retries this same chunk.
+      return false;
+    }
+    audioDelayPending.store(false, std::memory_order_release);
+  }
+
+  // A negative delay advances audio: drop the first |D| of decoded samples and subtract D from the
+  // timestamps that follow, so content from media D reaches the sink at media 0 while video still
+  // starts at 0.
+  int64_t skipRemaining = audioSkipRemainingUs.load(std::memory_order_acquire);
+  if (audioDelay < 0 && skipRemaining > 0 && outputConfig.sampleRate > 0) {
+    const auto chunkFrames = static_cast<int64_t>(chunkBytes / bytesPerFrame);
+    const int64_t chunkDurationUs = chunkFrames * Definitions::kMicrosPerSecond /
+                                    static_cast<int64_t>(outputConfig.sampleRate);
+    if (chunkDurationUs <= skipRemaining) {
+      outputBufferOffset += chunkBytes;
+      skipRemaining -= chunkDurationUs;
+      audioSkipRemainingUs.store(skipRemaining, std::memory_order_release);
+      decoderCounters.skippedOutputBufferCount++;
+      if (outputBufferOffset >= totalBytes) {
+        outputBuffer->release();
+        outputBuffer = nullptr;
+        outputBufferOffset = 0;
+      }
+      return true;
+    }
+    const auto framesToSkip = static_cast<size_t>(
+            (skipRemaining * static_cast<int64_t>(outputConfig.sampleRate) +
+                    Definitions::kMicrosPerSecond - 1) /
+            Definitions::kMicrosPerSecond);
+    size_t skipBytes = std::min(chunkBytes, framesToSkip * bytesPerFrame);
+    skipBytes -= skipBytes % bytesPerFrame;
+    outputBufferOffset += skipBytes;
+    chunkBytes -= skipBytes;
+    chunkTimeUs += static_cast<int64_t>(skipBytes / bytesPerFrame) *
+                   Definitions::kMicrosPerSecond / static_cast<int64_t>(outputConfig.sampleRate);
+    audioSkipRemainingUs.store(0, std::memory_order_release);
+  }
+
+  int64_t sinkTimeUs = chunkTimeUs;
+  if (audioDelay < 0) {
+    sinkTimeUs = std::max<int64_t>(0, chunkTimeUs + audioDelay);
+  }
   if (!audioSink->handleBuffer(data + outputBufferOffset, chunkBytes, sinkTimeUs)) {
     // The sink has no room (or is not configured yet); the same chunk is retried on the next call.
     ++sinkBackpressureCount;
@@ -526,7 +596,20 @@ void DecodeAudioRenderer::createDecoder(const std::shared_ptr<MediaFormat>& form
   if (format->getMaxInputSize() == MediaFormat::NO_VALUE) {
     format->setMaxInputSize(DEFAULT_INPUT_BUFFER_SIZE);
   }
-  decoder = CreateBuiltinAudioCodecFactory()->createDecoder(format->getMimeType(), false);
+  auto builtinFactory = CreateBuiltinAudioCodecFactory();
+  const AudioFormatType codecType = MediaUtils::convertToAudioFormatType(format->getMimeType());
+  if (builtinFactory->isSupportedCodec(codecType, true)) {
+    decoder = builtinFactory->createDecoder(format->getMimeType(), false);
+  }
+#if defined(CORAL_SUPPORTS_FFMPEG)
+  // Linux has no platform audio decoder; the FFmpeg software decoder is the playback decoder there.
+  if (decoder == nullptr) {
+    FfmpegAudioCodecFactory ffmpegFactory;
+    if (ffmpegFactory.isSupportedCodec(codecType, true)) {
+      decoder = ffmpegFactory.createDecoder(format->getMimeType(), false);
+    }
+  }
+#endif
   if (decoder != nullptr) {
     decoder->setOutputStartTimeUs(getLastResetPositionUs());
     decoder->configure(format);

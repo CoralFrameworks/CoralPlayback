@@ -259,11 +259,13 @@ public:
   virtual void setSubtitleDelayUs(int64_t delayUs) {}
 
   /**
-   * Shifts the audio timeline relative to video, in microseconds.
+   * Delays audio relative to video, in microseconds.
    *
-   * A positive value delays audio (it is heard later); a negative value advances it. The renderer
-   * applies the offset to the timestamps it hands to the audio sink, so the media clock follows the
-   * corrected audio position. The value takes effect from the next audio buffer.
+   * A positive value holds the first decoded audio output for that wall-clock duration before the
+   * sink is opened, so the sound is actually heard later; it is not merely a timestamp shift. A
+   * negative value drops the first |delay| of decoded audio and subtracts it from the following
+   * timestamps, which advances audio relative to video. The value is applied again after a
+   * seek/reset.
    */
   virtual void setAudioDelayUs(int64_t delayUs) {}
 
