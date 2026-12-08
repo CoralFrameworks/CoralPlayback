@@ -129,6 +129,14 @@ public:
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
 
+  [[nodiscard]] bool isCurrentMediaItemLive() const override;
+
+  [[nodiscard]] bool isCurrentMediaItemSeekable() const override;
+
+  void setVideoCrop(const VideoCropRect& crop) override;
+
+  [[nodiscard]] VideoCropRect getVideoCrop() const override;
+
   void setTextOutput(const std::shared_ptr<TextOutput>& output) override;
 
   [[nodiscard]] Tracks getCurrentTracks() const override;
@@ -513,6 +521,8 @@ private:
 
   void applyAudioEqualizer(const std::vector<float>& gainsDb);
 
+  void applyVideoCrop(const VideoCropRect& crop);
+
   void setVideoColorInfoInternal(const VideoColorInfo& colorInfo);
 
   struct TrackSelectionRequest {
@@ -855,6 +865,12 @@ private:
 
   /** The requested equalizer gains; guarded because the application reads them back. */
   std::vector<float> audioEqualizerGains;
+
+  /** The requested source crop, kept even while the effect graph does not exist yet. */
+  std::atomic<float> cropLeft{ 0.0f };
+  std::atomic<float> cropTop{ 0.0f };
+  std::atomic<float> cropRight{ 1.0f };
+  std::atomic<float> cropBottom{ 1.0f };
   std::vector<std::shared_ptr<SelectionCapabilities>> rendererCapabilities;
   std::shared_ptr<TrackSelector> trackSelector;
   std::shared_ptr<TrackSelectorResult> emptyTrackSelectorResult;
@@ -953,6 +969,7 @@ private:
   static constexpr int MSG_SET_SHUFFLE_MODE = 36;
   static constexpr int MSG_SET_VIDEO_COLOR_ADJUSTMENTS = 37;
   static constexpr int MSG_SET_AUDIO_EQUALIZER = 38;
+  static constexpr int MSG_SET_VIDEO_CROP = 39;
 
   static constexpr int64_t ACTIVE_INTERVAL_MS = 10;
   static constexpr int64_t IDLE_INTERVAL_MS = 1000;

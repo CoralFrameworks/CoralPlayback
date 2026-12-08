@@ -732,6 +732,10 @@ void HlsChunkCoreMediaSource::prepareSourceInternal() {
           for (const auto& source : sources_) {
             durationUs = std::max(durationUs, source->getDurationUs());
           }
+          // Note: publishing a new timeline on every append makes the player rebuild the period (and
+          // the decoder). A dedupe that published only when the live window moved was tried and made
+          // live playback slower without reducing the rebuilds, so the original refresh schedule is
+          // kept; see COMMERCIAL_GAP 8.10 for the measurement.
           const int64_t windowDurationUs = durationUs + targetDurationUs_ * 2;
           auto updated = std::make_shared<SinglePeriodTimeline>(windowDurationUs,
               windowDurationUs, 0, std::max<int64_t>(0, durationUs - targetDurationUs_), false,

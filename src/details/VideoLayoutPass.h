@@ -82,6 +82,15 @@ public:
   EffectResult setColorAdjustments(float brightness, float contrast, float saturation,
       float hueDegrees);
 
+  /**
+   * Crops the source before it is fitted into the target.
+   *
+   * @param left,top,right,bottom the crop rectangle in normalised source coordinates; the default
+   *        `0,0,1,1` keeps the whole frame. Fit and Crop measure the cropped image, so cropping a
+   *        16:9 source to a square is fitted as a square.
+   */
+  EffectResult setCrop(float left, float top, float right, float bottom);
+
   [[nodiscard]] EffectScaleMode scaleMode() const noexcept { return mScaleMode; }
 
 private:

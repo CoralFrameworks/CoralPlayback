@@ -212,6 +212,22 @@ std::vector<float> LivePlayer::getAudioEqualizerBandGains() const {
   return mImpl->getAudioEqualizerBandGains();
 }
 
+bool LivePlayer::isCurrentMediaItemLive() const {
+  return mImpl->isCurrentMediaItemLive();
+}
+
+bool LivePlayer::isCurrentMediaItemSeekable() const {
+  return mImpl->isCurrentMediaItemSeekable();
+}
+
+void LivePlayer::setVideoCrop(const VideoCropRect& crop) {
+  mImpl->setVideoCrop(crop);
+}
+
+Player::VideoCropRect LivePlayer::getVideoCrop() const {
+  return mImpl->getVideoCrop();
+}
+
 void LivePlayer::setTextOutput(const std::shared_ptr<TextOutput>& output) {
   mImpl->setTextOutput(output);
 }

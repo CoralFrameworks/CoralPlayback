@@ -190,7 +190,7 @@ public:
   /**
    * How the video is fitted into the output surface.
    *
-   * <p>This is the platform-neutral form of {@link #setVideoScalingMode(int)}. `Fill` is a center
+   * <p>This is the platform-neutral form of {@link setVideoScalingMode(int)}. `Fill` is a center
    * crop; `Fit` letterboxes; `Stretch` ignores the aspect ratio. The default is `Fit`.
    */
   enum class VideoScaleMode : uint8_t {
@@ -215,7 +215,7 @@ public:
    * Sets how the video is fitted into the output surface.
    *
    * <p>The default implementation maps this to the platform scaling mode, so a player that only
-   * implements {@link #setVideoScalingMode(int)} keeps working.
+   * implements {@link setVideoScalingMode(int)} keeps working.
    */
   virtual void setVideoScaleMode(const VideoScaleMode mode) {
     switch (mode) {
@@ -232,7 +232,7 @@ public:
     }
   }
 
-  /** Returns the scaling mode requested with {@link #setVideoScaleMode}. */
+  /** Returns the scaling mode requested with {@link setVideoScaleMode}. */
   [[nodiscard]] virtual VideoScaleMode getVideoScaleMode() const {
     return VideoScaleMode::Fit;
   }
@@ -269,7 +269,7 @@ public:
     static_cast<void>(adjustments);
   }
 
-  /** Returns the colour adjustments requested with {@link #setVideoColorAdjustments}. */
+  /** Returns the colour adjustments requested with {@link setVideoColorAdjustments}. */
   [[nodiscard]] virtual VideoColorAdjustments getVideoColorAdjustments() const {
     return {};
   }
@@ -285,10 +285,48 @@ public:
     static_cast<void>(gainsDb);
   }
 
-  /** Returns the equalizer gains requested with {@link #setAudioEqualizerBandGains}. */
+  /** Returns the equalizer gains requested with {@link setAudioEqualizerBandGains}. */
   [[nodiscard]] virtual std::vector<float> getAudioEqualizerBandGains() const {
     return {};
   }
+
+  /**
+   * A crop rectangle in normalised source coordinates.
+   *
+   * <p>The default `0,0,1,1` is the whole frame. The player fits the *cropped* image, so cropping a
+   * 16:9 source to a square makes the picture square instead of keeping the removed pixels' aspect.
+   */
+  struct VideoCropRect {
+    float left = 0.0f;
+    float top = 0.0f;
+    float right = 1.0f;
+    float bottom = 1.0f;
+
+    [[nodiscard]] bool isIdentity() const {
+      return left == 0.0f && top == 0.0f && right == 1.0f && bottom == 1.0f;
+    }
+  };
+
+  /** Sets the source crop; see {@link VideoCropRect}. */
+  virtual void setVideoCrop(const VideoCropRect& crop) {
+    static_cast<void>(crop);
+  }
+
+  /** Returns the crop requested with {@link setVideoCrop}. */
+  [[nodiscard]] virtual VideoCropRect getVideoCrop() const {
+    return {};
+  }
+
+  /**
+   * Whether the current media item is a live stream.
+   *
+   * <p>A live window generally reports a duration (the length of the DVR window), so
+   * {@link getDurationUs} cannot be used to detect one.
+   */
+  [[nodiscard]] virtual bool isCurrentMediaItemLive() const { return false; }
+
+  /** Whether the current media item supports seeking; live windows usually do not. */
+  [[nodiscard]] virtual bool isCurrentMediaItemSeekable() const { return true; }
 
   /**
    * Mirrors the video after rotation and fitting.

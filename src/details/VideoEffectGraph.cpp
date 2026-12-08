@@ -421,4 +421,12 @@ EffectResult VideoEffectGraph::setVideoColorAdjustments(const float brightness, 
   return mLayout->setColorAdjustments(brightness, contrast, saturation, hueDegrees);
 }
 
+EffectResult VideoEffectGraph::setVideoCrop(const float left, const float top, const float right,
+    const float bottom) {
+  if (mLayout == nullptr) {
+    return EffectResult::NotAttached;
+  }
+  return mLayout->setCrop(left, top, right, bottom);
+}
+
 } // namespace coral

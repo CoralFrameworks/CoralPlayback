@@ -44,10 +44,16 @@ constexpr char kLayoutShader[] = R"(
   bool mirrorH = effectParams(2).y > 0.5;
   bool mirrorV = effectParams(2).z > 0.5;
   vec4 adjust = effectParams(3);
+  // A crop rectangle in source coordinates (x0, y0, x1, y1). Fit/Crop measure the cropped image, so
+  // a 16:9 source cropped to a square is fitted as a square instead of being letterboxed with the
+  // removed pixels still counted.
+  vec4 crop = effectParams(4);
+  vec2 cropSpan = max(crop.zw - crop.xy, vec2(1.0e-4));
+  vec2 effectiveSize = sourceSize * cropSpan;
 
   // The rotated image has its extent swapped for a quarter turn, which is what Fit/Crop must
   // measure; using the unrotated size would letterbox a portrait video into a landscape target.
-  vec2 rotatedSize = (rotation == 1 || rotation == 3) ? sourceSize.yx : sourceSize;
+  vec2 rotatedSize = (rotation == 1 || rotation == 3) ? effectiveSize.yx : effectiveSize;
   float scale;
   if (mode == 0) {
     scale = 1.0;
@@ -82,6 +88,7 @@ constexpr char kLayoutShader[] = R"(
   } else if (rotation == 3) {
     sourceUv = vec2(1.0 - rotatedUv.y, rotatedUv.x);
   }
+  sourceUv = crop.xy + sourceUv * cropSpan;
   vec4 sampled = texture(uInput0, sourceUv);
   if (adjust.x != 0.0 || adjust.y != 0.0 || adjust.z != 0.0 || adjust.w != 0.0) {
     // Hue first, then saturation, contrast and brightness: the usual order of a picture-adjust
@@ -147,6 +154,7 @@ std::shared_ptr<VideoLayoutPass> VideoLayoutPass::create(
       { "letterbox", EffectValueType::Color },
       { "transform", EffectValueType::Vec4 },
       { "colorAdjust", EffectValueType::Vec4 },
+      { "crop", EffectValueType::Vec4 },
   };
   if (pass->setShader(shader) != EffectResult::Success) {
     return nullptr;
@@ -156,7 +164,8 @@ std::shared_ptr<VideoLayoutPass> VideoLayoutPass::create(
   if (layout->setScaleMode(EffectScaleMode::Fit) != EffectResult::Success ||
       layout->setLetterboxColor(EffectColor{ 0.0f, 0.0f, 0.0f, 1.0f }) != EffectResult::Success ||
       layout->setRotation(EffectRotation::None) != EffectResult::Success ||
-      layout->setMirror(false, false) != EffectResult::Success) {
+      layout->setMirror(false, false) != EffectResult::Success ||
+      layout->setCrop(0.0f, 0.0f, 1.0f, 1.0f) != EffectResult::Success) {
     return nullptr;
   }
   return layout;
@@ -248,6 +257,18 @@ EffectResult VideoLayoutPass::setColorAdjustments(const float brightness, const 
   }
   return mPass->setParameter("colorAdjust",
     EffectVec4{ .x = brightness, .y = contrast, .z = saturation, .w = hueDegrees });
+}
+
+EffectResult VideoLayoutPass::setCrop(const float left, const float top, const float right,
+    const float bottom) {
+  if (mPass == nullptr) {
+    return EffectResult::NotAttached;
+  }
+  const float x0 = std::clamp(left, 0.0f, 0.999f);
+  const float y0 = std::clamp(top, 0.0f, 0.999f);
+  const float x1 = std::clamp(right, x0 + 0.001f, 1.0f);
+  const float y1 = std::clamp(bottom, y0 + 0.001f, 1.0f);
+  return mPass->setParameter("crop", EffectVec4{ .x = x0, .y = y0, .z = x1, .w = y1 });
 }
 
 } // namespace coral

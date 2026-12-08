@@ -369,6 +369,7 @@ void AvLivePlayer::enableVideoEffectPipeline(const std::shared_ptr<VideoOutputNo
   // The graph was just built with identity adjustments; apply whatever the application requested
   // before the pipeline was enabled (setVideoColorAdjustments is also legal while IDLE).
   setVideoColorAdjustmentsInternal(getVideoColorAdjustments());
+  applyVideoCrop(getVideoCrop());
 
   videoOutputFactory = factory;
   for (const auto& renderer : renderers) {
@@ -725,6 +726,49 @@ void AvLivePlayer::applyAudioEqualizer(const std::vector<float>& gainsDb) {
     if (auto audio = std::dynamic_pointer_cast<DecodeAudioRenderer>(renderer); audio != nullptr) {
       audio->setEqualizerBandGains(gainsDb);
     }
+  }
+}
+
+bool AvLivePlayer::isCurrentMediaItemLive() const {
+  const auto timeline = playbackInfo.timeline;
+  if (timeline == nullptr) return false;
+  auto window = std::make_shared<Timeline::Window>();
+  const auto populated = timeline->getWindow(getCurrentMediaItemIndex(), window, 0);
+  return populated != nullptr && window->isLive;
+}
+
+bool AvLivePlayer::isCurrentMediaItemSeekable() const {
+  const auto timeline = playbackInfo.timeline;
+  if (timeline == nullptr) return true;
+  auto window = std::make_shared<Timeline::Window>();
+  const auto populated = timeline->getWindow(getCurrentMediaItemIndex(), window, 0);
+  return populated == nullptr || window->isSeekable;
+}
+
+void AvLivePlayer::setVideoCrop(const VideoCropRect& crop) {
+  cropLeft.store(crop.left, std::memory_order_relaxed);
+  cropTop.store(crop.top, std::memory_order_relaxed);
+  cropRight.store(crop.right, std::memory_order_relaxed);
+  cropBottom.store(crop.bottom, std::memory_order_relaxed);
+  msgHandler->sendMessage(Message::obtain(msgHandler, MSG_SET_VIDEO_CROP, WrapMessageData(crop)));
+}
+
+Player::VideoCropRect AvLivePlayer::getVideoCrop() const {
+  VideoCropRect crop;
+  crop.left = cropLeft.load(std::memory_order_relaxed);
+  crop.top = cropTop.load(std::memory_order_relaxed);
+  crop.right = cropRight.load(std::memory_order_relaxed);
+  crop.bottom = cropBottom.load(std::memory_order_relaxed);
+  return crop;
+}
+
+void AvLivePlayer::applyVideoCrop(const VideoCropRect& crop) {
+  if (videoEffectGraph == nullptr) {
+    return;
+  }
+  if (videoEffectGraph->setVideoCrop(crop.left, crop.top, crop.right, crop.bottom) !=
+      EffectResult::Success) {
+    MINILOG_WARN("could not set the video crop");
   }
 }
 
@@ -1386,6 +1430,10 @@ bool AvLivePlayer::handleMessage(Message* msg) {
     }
     case MSG_SET_AUDIO_EQUALIZER: {
       applyAudioEqualizer(UseMessageData<std::vector<float>>(msg->msgData));
+      break;
+    }
+    case MSG_SET_VIDEO_CROP: {
+      applyVideoCrop(UseMessageData<VideoCropRect>(msg->msgData));
       break;
     }
     case MSG_SELECT_TRACK: {

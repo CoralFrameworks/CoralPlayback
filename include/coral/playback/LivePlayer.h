@@ -178,6 +178,14 @@ public:
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
 
+  [[nodiscard]] bool isCurrentMediaItemLive() const override;
+
+  [[nodiscard]] bool isCurrentMediaItemSeekable() const override;
+
+  void setVideoCrop(const VideoCropRect& crop) override;
+
+  [[nodiscard]] VideoCropRect getVideoCrop() const override;
+
   void setTextOutput(const std::shared_ptr<TextOutput>& output) override;
 
   [[nodiscard]] Tracks getCurrentTracks() const override;

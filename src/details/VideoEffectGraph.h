@@ -123,6 +123,9 @@ public:
   /** Adjusts brightness/contrast/saturation/hue of the fitted picture. */
   EffectResult setVideoColorAdjustments(float brightness, float contrast, float saturation, float hueDegrees);
 
+  /** Crops the source before fitting; `0,0,1,1` keeps the whole frame. */
+  EffectResult setVideoCrop(float left, float top, float right, float bottom);
+
   [[nodiscard]] const std::shared_ptr<EffectEngine>& engine() const noexcept { return mEngine; }
 
   [[nodiscard]] const std::shared_ptr<EffectInputNode>& input() const noexcept { return mInput; }
