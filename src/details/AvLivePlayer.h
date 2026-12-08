@@ -40,6 +40,7 @@
 #include "SeekRequestCoalescer.h"
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -175,7 +176,16 @@ public:
 
   void setSubtitleFile(const std::string& path, const std::string& mimeType);
 
+  void setSubtitleDelayUs(int64_t delayUs) override;
+  void setAudioDelayUs(int64_t delayUs) override;
+
   void dispatchCueGroup(const AVCueGroup& group);
+
+  /** Queues an embedded cue group until its delayed presentation time. */
+  void queueCueGroup(const AVCueGroup& group);
+
+  /** Releases queued cue groups whose delay has elapsed. */
+  void pumpDelayedCues(int64_t positionUs);
 
   [[nodiscard]] std::shared_ptr<TextOutput> getTextOutput() const override;
 
@@ -766,6 +776,9 @@ private:
   std::mutex externalMutex;
   std::shared_ptr<AVCueTimeline> externalTimeline;
   AVCueGroup lastExternalGroup;
+  /** Embedded cue groups waiting for the subtitle delay to elapse. */
+  std::deque<AVCueGroup> pendingCueGroups;
+  std::atomic<int64_t> subtitleDelayUs{ 0 };
   /** The renderer of the timed metadata track, when the player was created with one. */
   std::shared_ptr<MetadataRenderer> metadataRenderer;
   /** Guards the outputs, which the application thread sets and the playback thread reads. */

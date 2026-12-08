@@ -250,6 +250,23 @@ public:
   /** Side-loads a subtitle file; the default implementation ignores it. */
   virtual void setSubtitleFile(const std::string& path, const std::string& mimeType = "") {}
 
+  /**
+   * Shifts subtitle presentation by @p delayUs microseconds.
+   *
+   * A positive value shows every cue later (the usual "subtitles are ahead" correction); a negative
+   * value shows them earlier. Embedded and side-loaded tracks share the same offset.
+   */
+  virtual void setSubtitleDelayUs(int64_t delayUs) {}
+
+  /**
+   * Shifts the audio timeline relative to video, in microseconds.
+   *
+   * A positive value delays audio (it is heard later); a negative value advances it. The renderer
+   * applies the offset to the timestamps it hands to the audio sink, so the media clock follows the
+   * corrected audio position. The value takes effect from the next audio buffer.
+   */
+  virtual void setAudioDelayUs(int64_t delayUs) {}
+
   /** Sets the factory that turns a media item into a media source. */
   virtual void setMediaSourceFactory(const std::shared_ptr<MediaSourceFactory>& factory) {}
 

@@ -37,7 +37,7 @@ std::vector<std::shared_ptr<Renderer>> createRenderers(
   if (configuration.audioEnabled) {
     const int count = configuration.audioRendererCount > 0 ? configuration.audioRendererCount : 1;
     for (int index = 0; index < count; ++index) {
-      renderers.push_back(std::make_shared<DecodeAudioRenderer>());
+      renderers.push_back(std::make_shared<DecodeAudioRenderer>(configuration.audioDeviceId));
     }
   }
   if (configuration.videoEnabled) {
@@ -298,6 +298,14 @@ void LivePlayer::setPreferredTextLanguage(const std::string& language, const boo
 
 void LivePlayer::setSubtitleFile(const std::string& path, const std::string& mimeType) {
   mImpl->setSubtitleFile(path, mimeType);
+}
+
+void LivePlayer::setSubtitleDelayUs(const int64_t delayUs) {
+  mImpl->setSubtitleDelayUs(delayUs);
+}
+
+void LivePlayer::setAudioDelayUs(const int64_t delayUs) {
+  mImpl->setAudioDelayUs(delayUs);
 }
 
 std::shared_ptr<TextOutput> LivePlayer::getTextOutput() const {

@@ -51,6 +51,8 @@ public:
   struct Configuration {
     /** Build the audio renderer and open an output device. */
     bool audioEnabled = true;
+    /** Output endpoint id from CoralAudio's enumerateAudioOutputDevices(); empty uses default. */
+    std::string audioDeviceId;
     /**
      * How many audio renderers to build.
      *
@@ -245,6 +247,10 @@ public:
    * The format is inferred from @p path unless @p mimeType is given.
    */
   void setSubtitleFile(const std::string& path, const std::string& mimeType = "");
+
+  /** Shifts embedded and side-loaded subtitle cues; positive values show them later. */
+  void setSubtitleDelayUs(int64_t delayUs) override;
+  void setAudioDelayUs(int64_t delayUs) override;
 
   [[nodiscard]] std::shared_ptr<TextOutput> getTextOutput() const override;
 

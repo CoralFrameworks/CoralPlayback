@@ -655,6 +655,17 @@ elseif (APPLE)
       "-framework CoreVideo"
       "-framework IOSurface"
       "-framework VideoToolbox")
+elseif (UNIX)
+  # CoralGraphics keeps effect as a separate object archive; its public headers and include
+  # directories do not propagate through coral-graphics' PRIVATE BUILD_INTERFACE link. Linux links
+  # the active backend node target, which carries the effect include requirements.
+  if (TARGET effect_x11)
+    target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect_x11)
+  elseif (TARGET effect_wayland)
+    target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect_wayland)
+  elseif (TARGET effect)
+    target_link_libraries(${CORAL_PLAYBACK_TARGET} PUBLIC effect)
+  endif ()
 endif ()
 
 # ==================================================================================================

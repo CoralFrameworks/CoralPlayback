@@ -30,7 +30,9 @@
 #include <coral/codec/MediaCodec.h>
 #include <coral/media/PacketBuffer.h>
 
+#include <atomic>
 #include <memory>
+#include <string>
 
 namespace coral {
 
@@ -41,7 +43,12 @@ class DecodeAudioRenderer final : public BaseRenderer, public MediaClock {
 public:
   DecodeAudioRenderer();
 
+  explicit DecodeAudioRenderer(const std::string& deviceId);
+
   explicit DecodeAudioRenderer(const std::shared_ptr<AudioOutputSink>& audioOutput) noexcept;
+
+  /** Positive values delay audio, negative values advance it. Thread-safe. */
+  void setAudioDelayUs(int64_t delayUs) noexcept { audioDelayUs.store(delayUs, std::memory_order_release); }
 
   ~DecodeAudioRenderer() override;
 
@@ -178,6 +185,7 @@ private:
   bool audioTrackNeedsConfigure;
 
   int64_t currentPositionUs;
+  std::atomic<int64_t> audioDelayUs{ 0 };
   /**
    * The position the renderer was last reset to, which is also the seek target: output with an
    * earlier timestamp comes from the samples the sample queue decoded only to reach that target and

@@ -51,12 +51,102 @@
 #include <coral/selection/SelectionOverride.h>
 #include <coral/core/time/SystemClock.h>
 #include <coral/upstream/DefaultBandwidthMeter.h>
+#include <coral/utils/Utf.h>
 
 #include <minilog/log.h>
 
 #include <utility>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace coral {
+namespace {
+
+/**
+ * Normalizes a side-loaded subtitle file to UTF-8.
+ *
+ * The common failures are a UTF-8 BOM, UTF-16 LE/BE from a Windows editor, and a legacy Chinese
+ * GBK file. The parser itself accepts UTF-8; converting here keeps every parser and the timing
+ * layer independent of the file's original encoding.
+ */
+std::vector<uint8_t> normalizeSubtitleBytes(std::vector<uint8_t> bytes) {
+  if (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+    bytes.erase(bytes.begin(), bytes.begin() + 3);
+    return bytes;
+  }
+
+  bool utf16 = false;
+  bool bigEndian = false;
+  if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+    utf16 = true;
+    bytes.erase(bytes.begin(), bytes.begin() + 2);
+  } else if (bytes.size() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+    utf16 = true;
+    bigEndian = true;
+    bytes.erase(bytes.begin(), bytes.begin() + 2);
+  } else if (bytes.size() >= 4 && bytes.size() % 2 == 0) {
+    // A BOM-less UTF-16LE file usually has a zero high byte for ASCII markup such as digits and
+    // newlines. Requiring several of them avoids mistaking a binary or UTF-8 file for UTF-16.
+    int zeroHighBytes = 0;
+    for (std::size_t index = 1; index < bytes.size(); index += 2) {
+      if (bytes[index] == 0) ++zeroHighBytes;
+    }
+    if (zeroHighBytes > static_cast<int>(bytes.size() / 4)) utf16 = true;
+  }
+
+  if (utf16) {
+    const std::size_t units = bytes.size() / 2;
+    std::vector<uint16_t> wide(units);
+    for (std::size_t index = 0; index < units; ++index) {
+      const std::size_t offset = index * 2;
+      wide[index] = bigEndian ? static_cast<uint16_t>((bytes[offset] << 8) | bytes[offset + 1])
+                              : static_cast<uint16_t>(bytes[offset] | (bytes[offset + 1] << 8));
+    }
+    const int needed = utils::Utf::utf16ToUtf8(nullptr, 0, wide.data(), wide.size());
+    if (needed > 0) {
+      std::vector<uint8_t> utf8(static_cast<std::size_t>(needed));
+      if (utils::Utf::utf16ToUtf8(reinterpret_cast<char*>(utf8.data()), utf8.size(), wide.data(),
+              wide.size()) == needed) {
+        return utf8;
+      }
+    }
+    return bytes;
+  }
+
+  if (utils::Utf::getCount(reinterpret_cast<const char*>(bytes.data()), bytes.size()) >= 0) return bytes;
+
+#if defined(_WIN32)
+  // A legacy Simplified-Chinese file is commonly GBK (code page 936). Convert it through the
+  // platform's code-page tables; other platforms keep the bytes unchanged and the parser reports
+  // its own error.
+  const int wideLength = MultiByteToWideChar(936, MB_ERR_INVALID_CHARS,
+          reinterpret_cast<const char*>(bytes.data()), static_cast<int>(bytes.size()), nullptr, 0);
+  if (wideLength > 0) {
+    std::wstring wide(static_cast<std::size_t>(wideLength), L'\0');
+    if (MultiByteToWideChar(936, MB_ERR_INVALID_CHARS, reinterpret_cast<const char*>(bytes.data()),
+            static_cast<int>(bytes.size()), wide.data(), wideLength) == wideLength) {
+      const int utf8Length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideLength, nullptr, 0, nullptr,
+              nullptr);
+      if (utf8Length > 0) {
+        std::vector<uint8_t> utf8(static_cast<std::size_t>(utf8Length));
+        if (WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideLength, reinterpret_cast<char*>(utf8.data()),
+                utf8Length, nullptr, nullptr) == utf8Length) {
+          return utf8;
+        }
+      }
+    }
+  }
+#endif
+  return bytes;
+}
+
+} // namespace anonymous
+
 
 AvLivePlayer::AvLivePlayer(const std::vector<std::shared_ptr<Renderer>>& renderers) noexcept
   : threadBarrier(1),
@@ -109,7 +199,7 @@ AvLivePlayer::AvLivePlayer(const std::vector<std::shared_ptr<Renderer>>& rendere
             return;
           }
         }
-        dispatchCueGroup(group);
+        queueCueGroup(group);
       });
     } else if (auto metadata = std::dynamic_pointer_cast<MetadataRenderer>(renderers[i]);
                metadata != nullptr) {
@@ -377,6 +467,45 @@ void AvLivePlayer::dispatchCueGroup(const AVCueGroup& group) {
   flushPlayerEvents();
 }
 
+void AvLivePlayer::setSubtitleDelayUs(const int64_t delayUs) {
+  subtitleDelayUs.store(delayUs, std::memory_order_release);
+}
+
+void AvLivePlayer::setAudioDelayUs(const int64_t delayUs) {
+  for (const auto& renderer: renderers) {
+    if (const auto audio = std::dynamic_pointer_cast<DecodeAudioRenderer>(renderer); audio != nullptr) {
+      audio->setAudioDelayUs(delayUs);
+    }
+  }
+}
+
+void AvLivePlayer::queueCueGroup(const AVCueGroup& group) {
+  const int64_t delayUs = subtitleDelayUs.load(std::memory_order_acquire);
+  if (delayUs == 0) {
+    dispatchCueGroup(group);
+    return;
+  }
+  AVCueGroup queued = group;
+  // A renderer may report the empty initial group at time zero; anchor it to the current clock so a
+  // positive delay does not hold it until the stream reaches zero again.
+  if (queued.getPresentationTimeUs() == 0) {
+    queued = AVCueGroup(queued.getCues(), getCurrentPositionUs());
+  }
+  pendingCueGroups.push_back(std::move(queued));
+  pumpDelayedCues(getCurrentPositionUs());
+}
+
+void AvLivePlayer::pumpDelayedCues(const int64_t positionUs) {
+  const int64_t delayUs = subtitleDelayUs.load(std::memory_order_acquire);
+  while (!pendingCueGroups.empty()) {
+    const AVCueGroup& next = pendingCueGroups.front();
+    if (next.getPresentationTimeUs() + delayUs > positionUs) break;
+    const AVCueGroup group = next;
+    pendingCueGroups.pop_front();
+    dispatchCueGroup(group);
+  }
+}
+
 void AvLivePlayer::setSubtitleFile(const std::string& path, const std::string& mimeType) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {
@@ -385,6 +514,7 @@ void AvLivePlayer::setSubtitleFile(const std::string& path, const std::string& m
   }
   std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
     std::istreambuf_iterator<char>());
+  bytes = normalizeSubtitleBytes(std::move(bytes));
   if (bytes.empty()) {
     MINILOG_ERROR("setSubtitleFile: {} is empty", path);
     return;
@@ -1454,8 +1584,9 @@ void AvLivePlayer::doSomeWork() {
     std::lock_guard<std::mutex> lock(externalMutex);
     external = externalTimeline;
   }
+  const int64_t subtitleDelay = subtitleDelayUs.load(std::memory_order_acquire);
   if (external != nullptr) {
-    const AVCueGroup group = external->cuesAt(getCurrentPositionUs());
+    const AVCueGroup group = external->cuesAt(getCurrentPositionUs() - subtitleDelay);
     // The presentation time of an empty group moves with the clock while the screen stays clear, so
     // compare the cues: the graph only needs a new group when the pictures or texts change.
     if (group.getCues() != lastExternalGroup.getCues()) {
@@ -1463,6 +1594,7 @@ void AvLivePlayer::doSomeWork() {
       dispatchCueGroup(group);
     }
   }
+  pumpDelayedCues(getCurrentPositionUs());
 
   if (playbackInfo.playbackState == State::STATE_IDLE ||
       playbackInfo.playbackState == State::STATE_ENDED) {

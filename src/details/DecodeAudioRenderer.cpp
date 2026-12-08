@@ -35,6 +35,10 @@ DecodeAudioRenderer::DecodeAudioRenderer()
   : DecodeAudioRenderer(AudioOutputSink::CreateOutput()) {
 }
 
+DecodeAudioRenderer::DecodeAudioRenderer(const std::string& deviceId)
+  : DecodeAudioRenderer(AudioOutputSink::CreateOutput(deviceId)) {
+}
+
 DecodeAudioRenderer::DecodeAudioRenderer(const std::shared_ptr<AudioOutputSink>& audioOutput) noexcept
   : BaseRenderer(MediaType::kMediaTypeAudio),
     renderTimeLimitMs(Definitions::kTimeUnset),
@@ -395,7 +399,13 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     return true;
   }
 
-  if (!audioSink->handleBuffer(data + outputBufferOffset, chunkBytes, chunkTimeUs)) {
+  // The delay is applied to the timestamp the sink sees, not to the decoded samples: the media clock
+  // follows the sink's position, so a positive value makes audio arrive later relative to video. The
+  // discard watermark above uses the original timestamp so a shifted buffer cannot evade it.
+  const int64_t audioDelay = audioDelayUs.load(std::memory_order_acquire);
+  int64_t sinkTimeUs = chunkTimeUs + audioDelay;
+  if (sinkTimeUs < 0) sinkTimeUs = 0;
+  if (!audioSink->handleBuffer(data + outputBufferOffset, chunkBytes, sinkTimeUs)) {
     // The sink has no room (or is not configured yet); the same chunk is retried on the next call.
     ++sinkBackpressureCount;
     return false;
