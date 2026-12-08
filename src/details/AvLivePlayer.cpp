@@ -366,6 +366,9 @@ void AvLivePlayer::enableVideoEffectPipeline(const std::shared_ptr<VideoOutputNo
     effectEngine.reset();
     return;
   }
+  // The graph was just built with identity adjustments; apply whatever the application requested
+  // before the pipeline was enabled (setVideoColorAdjustments is also legal while IDLE).
+  setVideoColorAdjustmentsInternal(getVideoColorAdjustments());
 
   videoOutputFactory = factory;
   for (const auto& renderer : renderers) {
@@ -672,6 +675,56 @@ void AvLivePlayer::setVideoMirrorInternal(const int flags) {
   }
   if (videoEffectGraph->setVideoMirror((flags & 1) != 0, (flags & 2) != 0) != EffectResult::Success) {
     MINILOG_WARN("could not set the effect mirror mode");
+  }
+}
+
+void AvLivePlayer::setVideoColorAdjustments(const VideoColorAdjustments& adjustments) {
+  videoBrightness.store(adjustments.brightness, std::memory_order_relaxed);
+  videoContrast.store(adjustments.contrast, std::memory_order_relaxed);
+  videoSaturation.store(adjustments.saturation, std::memory_order_relaxed);
+  videoHueDegrees.store(adjustments.hueDegrees, std::memory_order_relaxed);
+  msgHandler->sendMessage(Message::obtain(msgHandler, MSG_SET_VIDEO_COLOR_ADJUSTMENTS,
+    WrapMessageData(adjustments)));
+}
+
+Player::VideoColorAdjustments AvLivePlayer::getVideoColorAdjustments() const {
+  VideoColorAdjustments adjustments;
+  adjustments.brightness = videoBrightness.load(std::memory_order_relaxed);
+  adjustments.contrast = videoContrast.load(std::memory_order_relaxed);
+  adjustments.saturation = videoSaturation.load(std::memory_order_relaxed);
+  adjustments.hueDegrees = videoHueDegrees.load(std::memory_order_relaxed);
+  return adjustments;
+}
+
+void AvLivePlayer::setVideoColorAdjustmentsInternal(const VideoColorAdjustments& adjustments) {
+  if (videoEffectGraph == nullptr) {
+    return;
+  }
+  if (videoEffectGraph->setVideoColorAdjustments(adjustments.brightness, adjustments.contrast,
+        adjustments.saturation, adjustments.hueDegrees) != EffectResult::Success) {
+    MINILOG_WARN("could not set the video colour adjustments");
+  }
+}
+
+void AvLivePlayer::setAudioEqualizerBandGains(const std::vector<float>& gainsDb) {
+  {
+    const Lock lock(outputLock);
+    audioEqualizerGains = gainsDb;
+  }
+  msgHandler->sendMessage(Message::obtain(msgHandler, MSG_SET_AUDIO_EQUALIZER,
+    WrapMessageData(gainsDb)));
+}
+
+std::vector<float> AvLivePlayer::getAudioEqualizerBandGains() const {
+  const Lock lock(outputLock);
+  return audioEqualizerGains;
+}
+
+void AvLivePlayer::applyAudioEqualizer(const std::vector<float>& gainsDb) {
+  for (const auto& renderer: renderers) {
+    if (auto audio = std::dynamic_pointer_cast<DecodeAudioRenderer>(renderer); audio != nullptr) {
+      audio->setEqualizerBandGains(gainsDb);
+    }
   }
 }
 
@@ -1327,6 +1380,14 @@ bool AvLivePlayer::handleMessage(Message* msg) {
       setVideoMirrorInternal(msg->arg1);
       break;
     }
+    case MSG_SET_VIDEO_COLOR_ADJUSTMENTS: {
+      setVideoColorAdjustmentsInternal(UseMessageData<VideoColorAdjustments>(msg->msgData));
+      break;
+    }
+    case MSG_SET_AUDIO_EQUALIZER: {
+      applyAudioEqualizer(UseMessageData<std::vector<float>>(msg->msgData));
+      break;
+    }
     case MSG_SELECT_TRACK: {
       selectTrackInternal(UseMessageData<TrackSelectionRequest>(msg->msgData));
       break;
@@ -1453,15 +1514,27 @@ void AvLivePlayer::dispatchPlayerEvent(const std::function<void(EventListener&)>
   // so that the listeners are told about the state the player ends the iteration in: see
   // `flushPlayerEvents`. This is ExoPlayer's `PlaybackInfoUpdate`, whose one notification per
   // iteration coalesces the changes of that iteration.
+  if (!event) {
+    return;
+  }
+  const Lock lock(pendingEventsLock);
   pendingPlayerEvents.push_back(event);
 }
 
 void AvLivePlayer::flushPlayerEvents() {
-  if (pendingPlayerEvents.empty()) {
-    return;
+  std::vector<std::function<void(EventListener&)>> events;
+  {
+    // The playback thread flushes once per iteration, but a release that could not queue its message
+    // flushes from the caller's thread, and a renderer callback may flush from its own thread. The
+    // queue is moved out under the lock: two flushes used to move the same vector concurrently,
+    // leaving torn `std::function`s that crashed when invoked.
+    const Lock lock(pendingEventsLock);
+    if (pendingPlayerEvents.empty()) {
+      return;
+    }
+    events = std::move(pendingPlayerEvents);
+    pendingPlayerEvents.clear();
   }
-  auto events = std::move(pendingPlayerEvents);
-  pendingPlayerEvents.clear();
 
   // The listeners are copied out of the list before they are called: a listener that removes itself
   // while it handles an event must not invalidate the iteration, and the dispatch must not run with
@@ -1476,6 +1549,11 @@ void AvLivePlayer::flushPlayerEvents() {
   }
   const auto dispatch = [events, listeners] {
     for (const auto& event: events) {
+      if (!event) {
+        // A moved-from entry can only come from a queue race; skipping it is better than throwing
+        // bad_function_call out of the playback thread.
+        continue;
+      }
       for (const auto& listener: listeners) {
         if (listener != nullptr) {
           event(*listener);

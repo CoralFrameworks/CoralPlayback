@@ -196,6 +196,22 @@ void LivePlayer::setVideoMirror(const bool horizontal, const bool vertical) {
   mImpl->setVideoMirror(horizontal, vertical);
 }
 
+void LivePlayer::setVideoColorAdjustments(const VideoColorAdjustments& adjustments) {
+  mImpl->setVideoColorAdjustments(adjustments);
+}
+
+Player::VideoColorAdjustments LivePlayer::getVideoColorAdjustments() const {
+  return mImpl->getVideoColorAdjustments();
+}
+
+void LivePlayer::setAudioEqualizerBandGains(const std::vector<float>& gainsDb) {
+  mImpl->setAudioEqualizerBandGains(gainsDb);
+}
+
+std::vector<float> LivePlayer::getAudioEqualizerBandGains() const {
+  return mImpl->getAudioEqualizerBandGains();
+}
+
 void LivePlayer::setTextOutput(const std::shared_ptr<TextOutput>& output) {
   mImpl->setTextOutput(output);
 }

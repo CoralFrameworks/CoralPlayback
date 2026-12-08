@@ -43,6 +43,7 @@ constexpr char kLayoutShader[] = R"(
   int rotation = int(effectParams(2).x + 0.5);
   bool mirrorH = effectParams(2).y > 0.5;
   bool mirrorV = effectParams(2).z > 0.5;
+  vec4 adjust = effectParams(3);
 
   // The rotated image has its extent swapped for a quarter turn, which is what Fit/Crop must
   // measure; using the unrotated size would letterbox a portrait video into a landscape target.
@@ -81,7 +82,31 @@ constexpr char kLayoutShader[] = R"(
   } else if (rotation == 3) {
     sourceUv = vec2(1.0 - rotatedUv.y, rotatedUv.x);
   }
-  return texture(uInput0, sourceUv);
+  vec4 sampled = texture(uInput0, sourceUv);
+  if (adjust.x != 0.0 || adjust.y != 0.0 || adjust.z != 0.0 || adjust.w != 0.0) {
+    // Hue first, then saturation, contrast and brightness: the usual order of a picture-adjust
+    // pipeline, and the order in which the sliders are exposed. The maths run on the sampled value,
+    // so a letterboxed border keeps the letterbox colour instead of being brightened.
+    vec3 color = sampled.rgb;
+    if (adjust.w != 0.0) {
+      float angle = radians(adjust.w);
+      float c = cos(angle);
+      float s = sin(angle);
+      mat3 hue = mat3(
+        0.213 + c * 0.787 - s * 0.213, 0.213 - c * 0.213 + s * 0.143, 0.213 - c * 0.213 - s * 0.787,
+        0.715 - c * 0.715 - s * 0.715, 0.715 + c * 0.285 + s * 0.140, 0.715 - c * 0.715 + s * 0.715,
+        0.072 - c * 0.072 + s * 0.928, 0.072 - c * 0.072 - s * 0.283, 0.072 + c * 0.928 + s * 0.072);
+      color = clamp(hue * color, 0.0, 1.0);
+    }
+    if (adjust.z != 0.0) {
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(luma), color, 1.0 + adjust.z);
+    }
+    color = (color - 0.5) * (1.0 + adjust.y) + 0.5;
+    color += vec3(adjust.x);
+    sampled = vec4(clamp(color, 0.0, 1.0), sampled.a);
+  }
+  return sampled;
 )";
 
 int32_t scaleModeValue(const EffectScaleMode mode) noexcept {
@@ -121,6 +146,7 @@ std::shared_ptr<VideoLayoutPass> VideoLayoutPass::create(
       { "mode", EffectValueType::Int },
       { "letterbox", EffectValueType::Color },
       { "transform", EffectValueType::Vec4 },
+      { "colorAdjust", EffectValueType::Vec4 },
   };
   if (pass->setShader(shader) != EffectResult::Success) {
     return nullptr;
@@ -213,6 +239,15 @@ EffectResult VideoLayoutPass::setLetterboxColor(const EffectColor& color) {
     return EffectResult::NotAttached;
   }
   return mPass->setParameter("letterbox", color);
+}
+
+EffectResult VideoLayoutPass::setColorAdjustments(const float brightness, const float contrast,
+    const float saturation, const float hueDegrees) {
+  if (mPass == nullptr) {
+    return EffectResult::NotAttached;
+  }
+  return mPass->setParameter("colorAdjust",
+    EffectVec4{ .x = brightness, .y = contrast, .z = saturation, .w = hueDegrees });
 }
 
 } // namespace coral

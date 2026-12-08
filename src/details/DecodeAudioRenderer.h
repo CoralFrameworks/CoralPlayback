@@ -21,6 +21,7 @@
 #include <coral/audio/Resample.h>
 
 #include "DecoderCounters.h"
+#include "BiquadEqualizer.h"
 
 #include <coral/playback/AudioRenderStats.h>
 
@@ -33,6 +34,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace coral {
 
@@ -81,6 +83,14 @@ public:
 
   void setVolume(float volume);
 
+  /**
+   * Sets the ten-band equalizer gains in dB (empty or flat bypasses it).
+   *
+   * <p>Must be called on the playback thread: music and video files play through the same renderer,
+   * and the audio sink expects its PCM stream to be produced by one thread only.
+   */
+  void setEqualizerBandGains(std::vector<float> gainsDb);
+
   /** Returns a snapshot of this renderer's decoder and sink counters. */
   [[nodiscard]] AudioRendererStats getRenderStats() const;
 
@@ -116,6 +126,14 @@ protected:
 
 private:
   bool drainOutputBuffer();
+
+  /**
+   * Rebuilds the equalizer for the decoder output format the sink was configured with.
+   *
+   * Called when the format is configured and whenever the gains change; a renderer that has not been
+   * configured yet keeps the gains and builds the filter later.
+   */
+  void reconfigureEqualizer();
 
   bool feedInputBuffer();
 
@@ -178,6 +196,16 @@ private:
    * Windows MP3 decoder, back to the rate of the original file.
    */
   std::unique_ptr<Resample> resampler;
+
+  /** The equalizer that runs before the sink, and the gains it was configured with. */
+  std::unique_ptr<BiquadEqualizer> equalizer;
+  std::vector<float> equalizerGainsDb;
+  /** Reused for the processed chunk; owned here so the audio thread does not allocate per write. */
+  std::vector<uint8_t> equalizerScratch;
+  /** The decoder output format the sink was configured with, for {@link #reconfigureEqualizer}. */
+  int sinkSampleRate = 0;
+  int sinkChannelCount = 0;
+  AudioSampleFormat sinkSampleFormat = AudioSampleFormat::kInvalid;
 
   std::shared_ptr<AVPacketBuffer> flagsOnlyBuffer;
   std::shared_ptr<AVPacketBuffer> inputBuffer;

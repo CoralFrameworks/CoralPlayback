@@ -71,6 +71,17 @@ public:
   /** Sets the colour written outside a `Fit` image; defaults to opaque black. */
   EffectResult setLetterboxColor(const EffectColor& color);
 
+  /**
+   * Adjusts the picture before it is composited with subtitles and overlays.
+   *
+   * @param brightness added to every channel, `-1` black … `0` unchanged … `1` white.
+   * @param contrast scales the distance from mid grey, `-1` grey … `0` unchanged … `1` doubled.
+   * @param saturation `-1` grayscale … `0` unchanged … `1` doubled.
+   * @param hueDegrees hue rotation, `0` unchanged.
+   */
+  EffectResult setColorAdjustments(float brightness, float contrast, float saturation,
+      float hueDegrees);
+
   [[nodiscard]] EffectScaleMode scaleMode() const noexcept { return mScaleMode; }
 
 private:

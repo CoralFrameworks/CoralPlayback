@@ -413,4 +413,12 @@ EffectResult VideoEffectGraph::setVideoMirror(const bool horizontal, const bool 
   return mLayout->setMirror(horizontal, vertical);
 }
 
+EffectResult VideoEffectGraph::setVideoColorAdjustments(const float brightness, const float contrast,
+    const float saturation, const float hueDegrees) {
+  if (mLayout == nullptr) {
+    return EffectResult::NotAttached;
+  }
+  return mLayout->setColorAdjustments(brightness, contrast, saturation, hueDegrees);
+}
+
 } // namespace coral

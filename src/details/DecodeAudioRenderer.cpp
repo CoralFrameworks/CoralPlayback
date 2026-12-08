@@ -28,6 +28,7 @@
 #include <minilog/log.h>
 #include <coral/utils/api_level.h>
 
+#include <cstring>
 #include <optional>
 
 using namespace utils;
@@ -201,6 +202,26 @@ void DecodeAudioRenderer::setVolume(float volume) {
   audioSink->setVolume(volume);
 }
 
+void DecodeAudioRenderer::setEqualizerBandGains(std::vector<float> gainsDb) {
+  equalizerGainsDb = std::move(gainsDb);
+  reconfigureEqualizer();
+}
+
+void DecodeAudioRenderer::reconfigureEqualizer() {
+  if (sinkSampleRate <= 0 || sinkChannelCount <= 0 ||
+      sinkSampleFormat == AudioSampleFormat::kInvalid) {
+    // The format is not configured yet: keep the gains and build the filter from the configure path.
+    return;
+  }
+  if (equalizer == nullptr) {
+    equalizer = std::make_unique<BiquadEqualizer>();
+  }
+  equalizer->configure(sinkSampleRate, sinkChannelCount, sinkSampleFormat, equalizerGainsDb);
+  MINILOG_INFO("audio equalizer configured: rate={} channels={} format={} active={}",
+    sinkSampleRate, sinkChannelCount, static_cast<int>(sinkSampleFormat),
+    equalizer->isActive() ? 1 : 0);
+}
+
 AudioRendererStats DecodeAudioRenderer::getRenderStats() const {
   AudioRendererStats stats;
   stats.decoderInitCount = decoderCounters.decoderInitCount.load(std::memory_order_relaxed);
@@ -341,6 +362,11 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
         true);
     audioSink->configure(format.value());
     audioSink->flush();
+    // The equalizer works on the decoder output, so it is (re)built whenever that format is known.
+    sinkSampleRate = static_cast<int>(outputRate);
+    sinkChannelCount = outputChannels;
+    sinkSampleFormat = outputSampleFormat;
+    reconfigureEqualizer();
     audioTrackNeedsConfigure = false;
   }
 
@@ -475,7 +501,20 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
   if (audioDelay < 0) {
     sinkTimeUs = std::max<int64_t>(0, chunkTimeUs + audioDelay);
   }
-  if (!audioSink->handleBuffer(data + outputBufferOffset, chunkBytes, sinkTimeUs)) {
+  const uint8_t* chunk = data + outputBufferOffset;
+  if (equalizer != nullptr && equalizer->isActive()) {
+    // The filtered samples go to the sink from a scratch buffer. Processing only when the sink has
+    // room keeps the filter state from advancing over a chunk that is then retried unprocessed.
+    if (!audioSink->hasCapacityForNextBuffer()) {
+      ++sinkBackpressureCount;
+      return false;
+    }
+    equalizerScratch.resize(chunkBytes);
+    std::memcpy(equalizerScratch.data(), chunk, chunkBytes);
+    equalizer->process(equalizerScratch.data(), chunkBytes);
+    chunk = equalizerScratch.data();
+  }
+  if (!audioSink->handleBuffer(chunk, chunkBytes, sinkTimeUs)) {
     // The sink has no room (or is not configured yet); the same chunk is retried on the next call.
     ++sinkBackpressureCount;
     return false;

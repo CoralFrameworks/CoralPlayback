@@ -120,6 +120,9 @@ public:
   /** Mirrors the fitted video. */
   EffectResult setVideoMirror(bool horizontal, bool vertical);
 
+  /** Adjusts brightness/contrast/saturation/hue of the fitted picture. */
+  EffectResult setVideoColorAdjustments(float brightness, float contrast, float saturation, float hueDegrees);
+
   [[nodiscard]] const std::shared_ptr<EffectEngine>& engine() const noexcept { return mEngine; }
 
   [[nodiscard]] const std::shared_ptr<EffectInputNode>& input() const noexcept { return mInput; }

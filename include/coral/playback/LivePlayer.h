@@ -170,6 +170,14 @@ public:
 
   void setVideoMirror(bool horizontal, bool vertical) override;
 
+  void setVideoColorAdjustments(const VideoColorAdjustments& adjustments) override;
+
+  [[nodiscard]] VideoColorAdjustments getVideoColorAdjustments() const override;
+
+  void setAudioEqualizerBandGains(const std::vector<float>& gainsDb) override;
+
+  [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
+
   void setTextOutput(const std::shared_ptr<TextOutput>& output) override;
 
   [[nodiscard]] Tracks getCurrentTracks() const override;

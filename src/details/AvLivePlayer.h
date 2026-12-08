@@ -121,6 +121,14 @@ public:
 
   void setVideoMirror(bool horizontal, bool vertical) override;
 
+  void setVideoColorAdjustments(const VideoColorAdjustments& adjustments) override;
+
+  [[nodiscard]] VideoColorAdjustments getVideoColorAdjustments() const override;
+
+  void setAudioEqualizerBandGains(const std::vector<float>& gainsDb) override;
+
+  [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
+
   void setTextOutput(const std::shared_ptr<TextOutput>& output) override;
 
   [[nodiscard]] Tracks getCurrentTracks() const override;
@@ -501,6 +509,10 @@ private:
 
   void setVideoMirrorInternal(int flags);
 
+  void setVideoColorAdjustmentsInternal(const VideoColorAdjustments& adjustments);
+
+  void applyAudioEqualizer(const std::vector<float>& gainsDb);
+
   void setVideoColorInfoInternal(const VideoColorInfo& colorInfo);
 
   struct TrackSelectionRequest {
@@ -763,10 +775,16 @@ private:
   /**
    * The notifications of the current iteration of the playback thread, in the order they happened.
    *
-   * <p>Only touched from the playback thread, and delivered by {@link #flushPlayerEvents} at the end of
-   * the iteration.
+   * <p>The playback thread appends and flushes them once per iteration. A release that cannot queue
+   * its message flushes them from the caller's thread instead, and a renderer callback may flush
+   * from its own thread too, so the queue is guarded by {@link #pendingEventsLock}: a torn
+   * `std::function` here used to jump into a garbage invoker (an access violation at an address
+   * outside `.text`) or throw `bad_function_call` during repeated open/close.
    */
   std::vector<std::function<void(EventListener&)>> pendingPlayerEvents;
+
+  /** Guards {@link #pendingPlayerEvents} across the playback, renderer and application threads. */
+  mutable Mutex pendingEventsLock;
 
   /** The listeners of the media source loads, only touched on the playback thread. */
   std::vector<std::shared_ptr<MediaSourceEventListener>> mediaSourceEventListeners;
@@ -825,6 +843,18 @@ private:
   std::atomic<int64_t> pendingVideoFramePositionUs { 0 };
   std::atomic<SubtitleRenderMode> subtitleRenderMode{ SubtitleRenderMode::kAuto };
   std::atomic<VideoScaleMode> videoScaleMode{ VideoScaleMode::Fit };
+
+  /**
+   * The requested colour adjustments. Four atomics rather than one struct so the application thread
+   * can update them while the playback thread reads them in {@link #setVideoColorAdjustmentsInternal}.
+   */
+  std::atomic<float> videoBrightness{ 0.0f };
+  std::atomic<float> videoContrast{ 0.0f };
+  std::atomic<float> videoSaturation{ 0.0f };
+  std::atomic<float> videoHueDegrees{ 0.0f };
+
+  /** The requested equalizer gains; guarded because the application reads them back. */
+  std::vector<float> audioEqualizerGains;
   std::vector<std::shared_ptr<SelectionCapabilities>> rendererCapabilities;
   std::shared_ptr<TrackSelector> trackSelector;
   std::shared_ptr<TrackSelectorResult> emptyTrackSelectorResult;
@@ -921,6 +951,8 @@ private:
   static constexpr int MSG_SEEK_TO_NEXT_MEDIA_ITEM = 34;
   static constexpr int MSG_SEEK_TO_PREVIOUS_MEDIA_ITEM = 35;
   static constexpr int MSG_SET_SHUFFLE_MODE = 36;
+  static constexpr int MSG_SET_VIDEO_COLOR_ADJUSTMENTS = 37;
+  static constexpr int MSG_SET_AUDIO_EQUALIZER = 38;
 
   static constexpr int64_t ACTIVE_INTERVAL_MS = 10;
   static constexpr int64_t IDLE_INTERVAL_MS = 1000;

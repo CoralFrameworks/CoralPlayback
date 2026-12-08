@@ -449,6 +449,8 @@ set(SRCS
     src/details/AvLivePlayer.h
     src/details/BaseRenderer.cpp
     src/details/BaseRenderer.h
+    src/details/BiquadEqualizer.cpp
+    src/details/BiquadEqualizer.h
     src/details/ChapterThumbnailProvider.cpp
     src/details/CpuBgraPixelBufferStorage.h
     src/details/CpuVideoFrameSink.cpp

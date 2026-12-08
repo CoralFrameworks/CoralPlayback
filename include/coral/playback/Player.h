@@ -238,6 +238,59 @@ public:
   }
 
   /**
+   * Colour adjustments applied to the video picture after decoding.
+   *
+   * <p>The values are normalised so an application does not have to know the decoder's colour range:
+   * `0` in every field is the untouched picture. Subtitles and overlays are composited after these
+   * adjustments, so they keep their configured colours.
+   */
+  struct VideoColorAdjustments {
+    /** Added to every channel: `-1` black, `0` unchanged, `1` white. */
+    float brightness = 0.0f;
+    /** Scales the distance from mid grey: `-1` grey, `0` unchanged, `1` doubled. */
+    float contrast = 0.0f;
+    /** `-1` grayscale, `0` unchanged, `1` doubles the saturation. */
+    float saturation = 0.0f;
+    /** Hue rotation in degrees: `0` unchanged, `180` near-inverted hues. */
+    float hueDegrees = 0.0f;
+
+    [[nodiscard]] bool isIdentity() const {
+      return brightness == 0.0f && contrast == 0.0f && saturation == 0.0f && hueDegrees == 0.0f;
+    }
+  };
+
+  /**
+   * Sets the picture's colour adjustments.
+   *
+   * <p>The default implementation ignores them; a platform that renders through an effect graph
+   * applies them in the layout pass.
+   */
+  virtual void setVideoColorAdjustments(const VideoColorAdjustments& adjustments) {
+    static_cast<void>(adjustments);
+  }
+
+  /** Returns the colour adjustments requested with {@link #setVideoColorAdjustments}. */
+  [[nodiscard]] virtual VideoColorAdjustments getVideoColorAdjustments() const {
+    return {};
+  }
+
+  /**
+   * Sets the ten-band equalizer gains, in dB; an empty list bypasses the equalizer.
+   *
+   * <p>The bands are centred at 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000 and 16000 Hz, which is
+   * the layout of the equalizer in commercial players. Gains are clamped to ±12 dB; a list that is
+   * flat within 0.01 dB also bypasses it, so a disabled equalizer costs nothing.
+   */
+  virtual void setAudioEqualizerBandGains(const std::vector<float>& gainsDb) {
+    static_cast<void>(gainsDb);
+  }
+
+  /** Returns the equalizer gains requested with {@link #setAudioEqualizerBandGains}. */
+  [[nodiscard]] virtual std::vector<float> getAudioEqualizerBandGains() const {
+    return {};
+  }
+
+  /**
    * Mirrors the video after rotation and fitting.
    *
    * <p>The default implementation ignores it; a platform that renders through an effect graph
