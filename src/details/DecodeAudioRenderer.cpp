@@ -203,12 +203,12 @@ void DecodeAudioRenderer::setVolume(float volume) {
 
 AudioRendererStats DecodeAudioRenderer::getRenderStats() const {
   AudioRendererStats stats;
-  stats.decoderInitCount = decoderCounters.decoderInitCount;
-  stats.decoderReleaseCount = decoderCounters.decoderReleaseCount;
-  stats.inputBufferCount = decoderCounters.inputBufferCount;
-  stats.renderedOutputBufferCount = decoderCounters.renderedOutputBufferCount;
-  stats.skippedOutputBufferCount = decoderCounters.skippedOutputBufferCount;
-  stats.droppedBufferCount = decoderCounters.droppedBufferCount;
+  stats.decoderInitCount = decoderCounters.decoderInitCount.load(std::memory_order_relaxed);
+  stats.decoderReleaseCount = decoderCounters.decoderReleaseCount.load(std::memory_order_relaxed);
+  stats.inputBufferCount = decoderCounters.inputBufferCount.load(std::memory_order_relaxed);
+  stats.renderedOutputBufferCount = decoderCounters.renderedOutputBufferCount.load(std::memory_order_relaxed);
+  stats.skippedOutputBufferCount = decoderCounters.skippedOutputBufferCount.load(std::memory_order_relaxed);
+  stats.droppedBufferCount = decoderCounters.droppedBufferCount.load(std::memory_order_relaxed);
   stats.sinkBackpressureCount = sinkBackpressureCount;
   if (audioSink != nullptr) {
     stats.xRunCountSupported = audioSink->isXRunCountSupported();

@@ -17,6 +17,7 @@
 #define CORAL_PLAYBACK_PLAYER_H
 
 #include <coral/playback/AudioRenderStats.h>
+#include <coral/playback/VideoRenderStats.h>
 #include <coral/playback/Chapters.h>
 #include <coral/playback/MetadataOutput.h>
 #include <coral/playback/Parameters.h>
@@ -53,6 +54,23 @@ class AnalyticsListener;
 class Player {
 public:
   virtual ~Player() = default;
+
+  /**
+   * Releases the player, waiting at most `timeoutMs` for its playback thread to stop.
+   *
+   * <p>`release()` blocks until the thread acknowledges, which is unbounded when the thread is
+   * inside a platform call that hangs (a Media Foundation decoder enumeration, a blocking socket
+   * read). A caller that must stay responsive — a UI thread, process shutdown — should use this
+   * variant: a false result means the player could not stop in time and must not be destroyed,
+   * because its threads still reference it. Abandon it instead; the process reclaims it at exit.
+   *
+   * @return true when the player stopped and released, false when the timeout expired first.
+   */
+  [[nodiscard]] virtual bool releaseWithTimeout(int64_t timeoutMs) {
+    static_cast<void>(timeoutMs);
+    release();
+    return true;
+  }
 
   /**
    * Playback state. One of {@link STATE_IDLE}, {@link STATE_BUFFERING}, {@link STATE_READY} or
@@ -295,6 +313,17 @@ public:
 
   /** Returns diagnostics for every audio renderer, in renderer order. */
   [[nodiscard]] virtual std::vector<AudioRendererStats> getAudioRendererStats() const {
+    return {};
+  }
+
+  /**
+   * Returns diagnostics for every video renderer, in renderer order.
+   *
+   * The decoder name and `hardwareAccelerated` describe the decoder currently in use, and the frame
+   * counters come from the renderer's decode path; a player without a video renderer returns an
+   * empty list.
+   */
+  [[nodiscard]] virtual std::vector<VideoRendererStats> getVideoRendererStats() const {
     return {};
   }
 

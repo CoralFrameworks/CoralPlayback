@@ -998,8 +998,38 @@ void AvLivePlayer::release() {
   quitThread();
 }
 
-void AvLivePlayer::seekTo(int64_t timeUs) {
-  // Only the newest target is kept. A seek bar can send a position on every pointer move; starting a
+bool AvLivePlayer::releaseWithTimeout(const int64_t timeoutMs) {
+  std::shared_ptr<ThumbnailProvider> provider;
+  {
+    const std::lock_guard<Mutex> lock(outputLock);
+    provider = std::move(thumbnailProvider);
+  }
+  if (provider != nullptr) {
+    provider->cancel();
+  }
+
+  if (released || !msgThread || !msgThread->isAlive()) {
+    return true;
+  }
+  threadBarrier.reset(1);
+  if (!msgHandler->sendEmptyMessage(MSG_RELEASE)) {
+    releaseInternal();
+    flushPlayerEvents();
+    quitThread();
+    return true;
+  }
+  if (!threadBarrier.awaitFor(timeoutMs)) {
+    // Do not quitThread() and do not touch the members: the playback thread still runs and still
+    // references them. The caller must abandon this player instead of destroying it.
+    MINILOG_ERROR("the playback thread did not stop within {} ms; the player is left running",
+      timeoutMs);
+    return false;
+  }
+  quitThread();
+  return true;
+}
+
+void AvLivePlayer::seekTo(int64_t timeUs) {  // Only the newest target is kept. A seek bar can send a position on every pointer move; starting a
   // full seek for each one resets the loader and the decoder faster than they can produce a frame.
   if (seekRequests.request(timeUs)) {
     msgHandler->sendEmptyMessage(MSG_SEEK_TO_POSITION);
@@ -1572,12 +1602,33 @@ void AvLivePlayer::updatePlaybackPositions() {
   playbackInfo.totalBufferedDurationUs = getTotalBufferedDurationUs();
 }
 
+void AvLivePlayer::updateStuckBufferingWatchdog() {
+  if (playbackInfo.playbackState != State::STATE_BUFFERING || !shouldPlayWhenReady() ||
+      !playbackInfo.playbackErrorMessage.empty()) {
+    stuckBufferingSinceMs = Definitions::kTimeUnset;
+    return;
+  }
+  const int64_t nowMs = SystemClock::ElapsedRealtime();
+  if (stuckBufferingSinceMs == Definitions::kTimeUnset) {
+    stuckBufferingSinceMs = nowMs;
+    return;
+  }
+  if (nowMs - stuckBufferingSinceMs < STUCK_BUFFERING_TIMEOUT_MS) return;
+  stuckBufferingSinceMs = Definitions::kTimeUnset;
+  handleSourceError("the media source delivered no data for " +
+    std::to_string(STUCK_BUFFERING_TIMEOUT_MS / 1000) + " s (buffering timeout)");
+}
+
 void AvLivePlayer::doSomeWork() {
   const auto operationStartTime = std::chrono::steady_clock::now();
   // Remove other pending DO_SOME_WORK requests that are handled by this invocation.
   //  msgHandler->removeMessages(MSG_DO_SOME_WORK);
 
   updatePeriods();
+
+  // Runs before the "no playing period" early return: that is exactly the state a source that never
+  // built (a failed adaptive manifest) leaves the player in, and it must still time out.
+  updateStuckBufferingWatchdog();
 
   std::shared_ptr<AVCueTimeline> external;
   {
@@ -1957,6 +2008,21 @@ std::vector<AudioRendererStats> AvLivePlayer::getAudioRendererStats() const {
       continue;
     }
     auto stats = renderer->getRenderStats();
+    stats.rendererIndex = static_cast<int>(index);
+    stats.enabled = isRendererEnabled(renderers[index]);
+    result.push_back(std::move(stats));
+  }
+  return result;
+}
+
+std::vector<VideoRendererStats> AvLivePlayer::getVideoRendererStats() const {
+  std::vector<VideoRendererStats> result;
+  for (size_t index = 0; index < renderers.size(); ++index) {
+    const auto renderer = std::dynamic_pointer_cast<DecodeVideoRenderer>(renderers[index]);
+    if (renderer == nullptr) {
+      continue;
+    }
+    auto stats = renderer->getVideoRendererStats();
     stats.rendererIndex = static_cast<int>(index);
     stats.enabled = isRendererEnabled(renderers[index]);
     result.push_back(std::move(stats));

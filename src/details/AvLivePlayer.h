@@ -136,6 +136,8 @@ public:
 
   [[nodiscard]] std::vector<AudioRendererStats> getAudioRendererStats() const override;
 
+  [[nodiscard]] std::vector<VideoRendererStats> getVideoRendererStats() const override;
+
   [[nodiscard]] uint64_t getAudioRendererSwitchCount() const override;
 
   void setThumbnailProvider(std::shared_ptr<ThumbnailProvider> provider) override;
@@ -218,6 +220,8 @@ public:
   void stop() override;
 
   void release() override;
+
+  [[nodiscard]] bool releaseWithTimeout(int64_t timeoutMs) override;
 
   void setPlayWhenReady(bool enable) override;
 
@@ -662,6 +666,23 @@ private:
   bool pausedSeekPreviewPending = false;
   int64_t pausedSeekPreviewPositionUs = 0;
   int64_t pausedSeekPreviewDeadlineMs = 0;
+
+  /**
+   * When the player entered BUFFERING and stayed there, in elapsed-realtime milliseconds.
+   *
+   * `Definitions::kTimeUnset` when the player is not stuck-buffering. A source that never delivers
+   * (a failed manifest build, a dead connection, a loader that reports nothing) has no error to
+   * report, so the player would sit in BUFFERING forever. ExoPlayer calls this its "stuck buffering"
+   * detection; this implementation times the whole BUFFERING state because a failed source never
+   * reaches the playing-period branch where ExoPlayer's flag lives.
+   */
+  int64_t stuckBufferingSinceMs = Definitions::kTimeUnset;
+
+  /** How long BUFFERING may last while playback is expected before it is reported as an error. */
+  static constexpr int64_t STUCK_BUFFERING_TIMEOUT_MS = 20000;
+
+  /** Turns a BUFFERING state that outlasts STUCK_BUFFERING_TIMEOUT_MS into a playback error. */
+  void updateStuckBufferingWatchdog();
 
   void updateRebufferingState(const bool rebuffering, const bool resetLastRebufferRealtimeMs) {
     isRebuffering = rebuffering;

@@ -196,6 +196,8 @@ public:
 
   [[nodiscard]] std::vector<AudioRendererStats> getAudioRendererStats() const override;
 
+  [[nodiscard]] std::vector<VideoRendererStats> getVideoRendererStats() const override;
+
   [[nodiscard]] uint64_t getAudioRendererSwitchCount() const override;
 
   void setThumbnailProvider(std::shared_ptr<ThumbnailProvider> provider) override;
@@ -326,6 +328,8 @@ public:
    * player must not be used after calling this method.
    */
   void release() override;
+
+  [[nodiscard]] bool releaseWithTimeout(int64_t timeoutMs) override;
 
   /**
    * Sets whether playback should proceed when {@link getPlaybackState()} == {@link STATE_READY}.

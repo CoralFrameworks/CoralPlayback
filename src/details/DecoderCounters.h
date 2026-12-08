@@ -17,6 +17,7 @@
 #ifndef CORAL_PLAYBACK_DETAILS_DECODER_COUNTERS_H
 #define CORAL_PLAYBACK_DETAILS_DECODER_COUNTERS_H
 
+#include <atomic>
 #include <cstdint>
 
 namespace coral {
@@ -24,56 +25,55 @@ namespace coral {
 /**
  * Maintains decoder event counts, for debugging purposes only.
  *
- * <p>Counters should be written from the playback thread only. Counters may be
- * read from any thread. To ensure that the counter values are made visible
- * across threads, users of this class should invoke {@link #ensureUpdated()}
- * prior to reading and after writing.
+ * <p>Counters are written from the playback thread only and read from any thread (the application's
+ * statistics panel). They are atomics rather than plain integers for exactly that reason: the reads
+ * used to race with the renderer thread, and a stats read is not worth a lock on the render path.
  */
 class DecoderCounters final {
 public:
   /**
    * The number of times a decoder has been initialized.
    */
-  int decoderInitCount;
+  std::atomic<int> decoderInitCount{0};
   /**
    * The number of times a decoder has been released.
    */
-  int decoderReleaseCount;
+  std::atomic<int> decoderReleaseCount{0};
   /**
    * The number of queued input buffers.
    */
-  int inputBufferCount;
+  std::atomic<int> inputBufferCount{0};
   /**
    * The number of skipped input buffers.
    * <p>
    * A skipped input buffer is an input buffer that was deliberately not sent to
    * the decoder.
    */
-  int skippedInputBufferCount;
+  std::atomic<int> skippedInputBufferCount{0};
   /**
    * The number of rendered output buffers.
    */
-  int renderedOutputBufferCount;
+  std::atomic<int> renderedOutputBufferCount{0};
   /**
    * The number of skipped output buffers.
    * <p>
    * A skipped output buffer is an output buffer that was deliberately not
    * rendered.
    */
-  int skippedOutputBufferCount;
+  std::atomic<int> skippedOutputBufferCount{0};
   /**
    * The number of dropped buffers.
    * <p>
    * A dropped buffer is an buffer that was supposed to be decoded/rendered, but
    * was instead dropped because it could not be rendered in time.
    */
-  int droppedBufferCount;
+  std::atomic<int> droppedBufferCount{0};
   /**
    * The maximum number of dropped buffers without an interleaving rendered
    * output buffer. <p> Skipped output buffers are ignored for the purposes of
    * calculating this value.
    */
-  int maxConsecutiveDroppedBufferCount;
+  std::atomic<int> maxConsecutiveDroppedBufferCount{0};
   /**
    * The number of times all buffers to a keyframe were dropped.
    * <p>
@@ -82,62 +82,62 @@ public:
    * output buffer) plus the number of buffers dropped from the source to
    * advance to the keyframe.
    */
-  int droppedToKeyframeCount;
+  std::atomic<int> droppedToKeyframeCount{0};
   /**
    * The sum of the video frame processing offsets in microseconds.
-   *
-   * <p>The processing offset for a video frame is the difference between the
-   * time at which the frame became available to render, and the time at which
-   * it was scheduled to be rendered. A positive value indicates the frame
-   * became available early enough, whereas a negative value indicates that the
-   * frame wasn't available until after the time at which it should have been
-   * rendered.
-   *
-   * <p>Note: Use {@link #addVideoFrameProcessingOffset(long)} to update this
-   * field instead of updating it directly.
    */
-  int64_t totalVideoFrameProcessingOffsetUs;
+  std::atomic<int64_t> totalVideoFrameProcessingOffsetUs{0};
   /**
    * The number of video frame processing offsets added.
-   *
-   * <p>Note: Use {@link #addVideoFrameProcessingOffset(long)} to update this
-   * field instead of updating it directly.
    */
-  int videoFrameProcessingOffsetCount;
+  std::atomic<int> videoFrameProcessingOffsetCount{0};
 
-  DecoderCounters() {
-    decoderInitCount = 0;
-    decoderReleaseCount = 0;
-    inputBufferCount = 0;
-    skippedInputBufferCount = 0;
-    renderedOutputBufferCount = 0;
-    skippedOutputBufferCount = 0;
-    droppedBufferCount = 0;
-    maxConsecutiveDroppedBufferCount = 0;
-    droppedToKeyframeCount = 0;
-    totalVideoFrameProcessingOffsetUs = 0;
-    videoFrameProcessingOffsetCount = 0;
+  DecoderCounters() = default;
+
+  DecoderCounters(const DecoderCounters& other) { *this = other; }
+
+  DecoderCounters& operator=(const DecoderCounters& other) {
+    if (this == &other) return *this;
+    decoderInitCount.store(other.decoderInitCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    decoderReleaseCount.store(other.decoderReleaseCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    inputBufferCount.store(other.inputBufferCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    skippedInputBufferCount.store(other.skippedInputBufferCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    renderedOutputBufferCount.store(other.renderedOutputBufferCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    skippedOutputBufferCount.store(other.skippedOutputBufferCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    droppedBufferCount.store(other.droppedBufferCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    maxConsecutiveDroppedBufferCount.store(other.maxConsecutiveDroppedBufferCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    droppedToKeyframeCount.store(other.droppedToKeyframeCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    totalVideoFrameProcessingOffsetUs.store(other.totalVideoFrameProcessingOffsetUs.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    videoFrameProcessingOffsetCount.store(other.videoFrameProcessingOffsetCount.load(std::memory_order_relaxed),
+      std::memory_order_relaxed);
+    return *this;
   }
 
-  DecoderCounters(const DecoderCounters& other) = default;
-  DecoderCounters& operator=(const DecoderCounters& other) = default;
-
   DecoderCounters operator+(const DecoderCounters& other) {
-    this->decoderInitCount += other.decoderInitCount;
-    this->decoderReleaseCount += other.decoderReleaseCount;
-    this->inputBufferCount += other.inputBufferCount;
-    this->skippedInputBufferCount += other.skippedInputBufferCount;
-    this->renderedOutputBufferCount += other.renderedOutputBufferCount;
-    this->skippedOutputBufferCount += other.skippedOutputBufferCount;
-    this->droppedBufferCount += other.droppedBufferCount;
-    this->maxConsecutiveDroppedBufferCount +=
-      other.maxConsecutiveDroppedBufferCount;
-    this->droppedToKeyframeCount += other.droppedToKeyframeCount;
-    this->totalVideoFrameProcessingOffsetUs +=
-      other.totalVideoFrameProcessingOffsetUs;
-    this->videoFrameProcessingOffsetCount +=
-      other.videoFrameProcessingOffsetCount;
+    decoderInitCount += other.decoderInitCount.load(std::memory_order_relaxed);
+    decoderReleaseCount += other.decoderReleaseCount.load(std::memory_order_relaxed);
+    inputBufferCount += other.inputBufferCount.load(std::memory_order_relaxed);
+    skippedInputBufferCount += other.skippedInputBufferCount.load(std::memory_order_relaxed);
+    renderedOutputBufferCount += other.renderedOutputBufferCount.load(std::memory_order_relaxed);
+    skippedOutputBufferCount += other.skippedOutputBufferCount.load(std::memory_order_relaxed);
+    droppedBufferCount += other.droppedBufferCount.load(std::memory_order_relaxed);
+    maxConsecutiveDroppedBufferCount += other.maxConsecutiveDroppedBufferCount.load(std::memory_order_relaxed);
+    droppedToKeyframeCount += other.droppedToKeyframeCount.load(std::memory_order_relaxed);
+    totalVideoFrameProcessingOffsetUs += other.totalVideoFrameProcessingOffsetUs.load(std::memory_order_relaxed);
+    videoFrameProcessingOffsetCount += other.videoFrameProcessingOffsetCount.load(std::memory_order_relaxed);
     return *this;
+  }
+
+  /** Records one video frame processing offset, in microseconds. */
+  void addVideoFrameProcessingOffset(const int64_t offsetUs) {
+    totalVideoFrameProcessingOffsetUs += offsetUs;
+    ++videoFrameProcessingOffsetCount;
   }
 };
 

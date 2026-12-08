@@ -22,10 +22,15 @@
 
 #include <coral/playback/TimedFormatQueue.h>
 #include <coral/playback/VideoFrameReleaseHelper.h>
+#include <coral/playback/VideoRenderStats.h>
 #include <coral/source/FormatHolder.h>
 #include <coral/codec/VideoFrameMetadataListener.h>
 #include <coral/codec/MediaCodec.h>
 #include <coral/media/PacketBuffer.h>
+
+#include <atomic>
+#include <mutex>
+#include <string>
 
 namespace coral {
 
@@ -62,7 +67,7 @@ public:
    * decoder.
    */
   void setVideoFrameSink(std::shared_ptr<VideoFrameSink> sink,
-                         std::shared_ptr<VideoSurface> decoderSurface);
+    std::shared_ptr<VideoSurface> decoderSurface);
 
   [[nodiscard]] bool hasVideoEffectGraph() const noexcept { return mVideoEffectGraph != nullptr; }
 
@@ -87,7 +92,7 @@ public:
   void setVideoSizeListener(const std::shared_ptr<VideoSizeListener>& listener) override;
 
   void setVideoColorInfoListener(
-      const std::shared_ptr<VideoColorInfoListener>& listener) override;
+    const std::shared_ptr<VideoColorInfoListener>& listener) override;
 
   void render(int64_t positionUs, int64_t elapsedRealtimeUs) override;
 
@@ -124,6 +129,15 @@ public:
   [[nodiscard]] bool isPausedSeekPreviewFinished() const {
     return !mPausedSeekPreviewActive || mPausedSeekTargetRendered;
   }
+
+  /**
+   * A snapshot of the decoder and frame counters for the statistics API.
+   *
+   * Safe to call from the application thread while the render thread decodes: the counters are
+   * atomic, and the decoder name is published under `mDecoderInfoMutex` whenever a decoder is
+   * created (including a fallback to the software decoder).
+   */
+  [[nodiscard]] VideoRendererStats getVideoRendererStats() const;
 
 protected:
   void onEnabled(bool joining, bool mayRenderStartOfStream) override;
@@ -348,6 +362,9 @@ private:
 
   void maybeNotifyDroppedFrames();
 
+  /** Publishes the current decoder's name and hardware flag for the statistics snapshot. */
+  void publishDecoderInfo();
+
   static bool isBufferLate(int64_t earlyUs);
 
   static bool isBufferVeryLate(int64_t earlyUs);
@@ -467,6 +484,10 @@ private:
   int64_t mOutputStreamOffsetUs;
 
   DecoderCounters decoderCounters;
+
+  mutable std::mutex mDecoderInfoMutex;
+  std::string mDecoderName;
+  std::atomic_bool mDecoderHardware{ false };
 };
 
 } // namespace coral

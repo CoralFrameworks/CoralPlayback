@@ -227,6 +227,10 @@ std::vector<AudioRendererStats> LivePlayer::getAudioRendererStats() const {
   return mImpl->getAudioRendererStats();
 }
 
+std::vector<VideoRendererStats> LivePlayer::getVideoRendererStats() const {
+  return mImpl->getVideoRendererStats();
+}
+
 uint64_t LivePlayer::getAudioRendererSwitchCount() const {
   return mImpl->getAudioRendererSwitchCount();
 }
@@ -373,6 +377,10 @@ void LivePlayer::stop() {
 
 void LivePlayer::release() {
   mImpl->release();
+}
+
+bool LivePlayer::releaseWithTimeout(const int64_t timeoutMs) {
+  return mImpl->releaseWithTimeout(timeoutMs);
 }
 
 void LivePlayer::setPlayWhenReady(bool playWhenReady) {

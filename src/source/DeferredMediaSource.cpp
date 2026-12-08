@@ -73,12 +73,12 @@ public:
       return LoadErrorAction::Cancel();
     }
     MINILOG_ERROR("{} source build failed: {}", owner.name_, errorMessage);
-    if (owner.caller_ != nullptr) {
-      // There is no source-level error channel in MediaSource, so the caller sees an empty timeline
-      // instead of waiting forever. The period is never created; the player reports its normal
-      // "source has no periods" error rather than hanging in BUFFERING.
-      owner.caller_->onSourceInfoRefreshed(owner.shared_from_this(), nullptr);
-    }
+    // Do not report an empty timeline from the loader thread. `onSourceInfoRefreshed` triggers a
+    // playlist refresh, and that refresh releases this very source (and this callback, which the
+    // Loader holds by raw pointer) while its load task is still on the stack -- the use-after-free
+    // that crashed the process for every failed HLS/DASH/Smooth manifest. The missing periods leave
+    // the player buffering, and AvLivePlayer's stuck-buffering watchdog turns that into a normal
+    // playback error, which the shell classifies and retries.
     return LoadErrorAction::Cancel();
   }
 

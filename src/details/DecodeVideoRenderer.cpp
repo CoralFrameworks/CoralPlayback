@@ -96,7 +96,7 @@ void DecodeVideoRenderer::setVideoEffectGraph(std::shared_ptr<VideoEffectGraph> 
 }
 
 void DecodeVideoRenderer::setVideoFrameSink(std::shared_ptr<VideoFrameSink> sink,
-                                            std::shared_ptr<VideoSurface> decoderSurface) {
+  std::shared_ptr<VideoSurface> decoderSurface) {
   mFrameSink = std::move(sink);
   mEffectDecoderSurface = std::move(decoderSurface);
   if (mFrameSink != nullptr) {
@@ -344,7 +344,7 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
   }
   if (videoColorInfoListener != nullptr) {
     videoColorInfoListener->onVideoColorInfoChanged(
-        VideoColorInfo::fromMediaColorInfo(mInputFormat->getColorInfo()));
+      VideoColorInfo::fromMediaColorInfo(mInputFormat->getColorInfo()));
   }
   if (mFrameSink != nullptr) {
     mFrameSink->setInputFormat(mInputFormat);
@@ -507,8 +507,13 @@ void DecodeVideoRenderer::updateDroppedBufferCounters(int droppedBufferCount) {
   decoderCounters.droppedBufferCount += droppedBufferCount;
   mDroppedFrames += droppedBufferCount;
   mConsecutiveDroppedFrameCount += droppedBufferCount;
-  decoderCounters.maxConsecutiveDroppedBufferCount =
-    std::max(mConsecutiveDroppedFrameCount, decoderCounters.maxConsecutiveDroppedBufferCount);
+  // The counter is atomic (the statistics panel reads it from the application thread); keep the
+  // maximum explicit instead of assigning a std::max result.
+  if (mConsecutiveDroppedFrameCount >
+      decoderCounters.maxConsecutiveDroppedBufferCount.load(std::memory_order_relaxed)) {
+    decoderCounters.maxConsecutiveDroppedBufferCount.store(mConsecutiveDroppedFrameCount,
+      std::memory_order_relaxed);
+  }
   if (mMaxDroppedFramesToNotify > 0 &&
       mDroppedFrames >= mMaxDroppedFramesToNotify) {
     maybeNotifyDroppedFrames();
@@ -663,19 +668,19 @@ DecodeVideoRenderer::createDecoder(const std::shared_ptr<MediaFormat>& inputForm
   auto& mediaEngine = MediaEngine::getInstance();
   const auto& videoCodecFactory = mediaEngine.getVideoCodecFactory();
   const bool secure = mDrmSession != nullptr &&
-      mDrmSession->requiresSecureDecoder(inputFormat->getMimeType());
+                      mDrmSession->requiresSecureDecoder(inputFormat->getMimeType());
 
   auto decoder = videoCodecFactory != nullptr
-                     ? videoCodecFactory->createVideoDecoder(videoCodecType, manufacturer, secure)
-                     : CreateBuiltinVideoCodecFactory()->createVideoDecoder(
-                         videoCodecType, manufacturer, secure);
+                   ? videoCodecFactory->createVideoDecoder(videoCodecType, manufacturer, secure)
+                   : CreateBuiltinVideoCodecFactory()->createVideoDecoder(
+                     videoCodecType, manufacturer, secure);
   if (secure && decoder == nullptr) {
     MINILOG_ERROR("no protected decoder is available for {}", inputFormat->getMimeType());
     return nullptr;
   }
   if (decoder != nullptr) {
     if (!decoder->configure(decoderFormat, decoderSurface,
-            mDrmSession != nullptr ? mDrmSession->getCryptoConfig() : nullptr)) {
+      mDrmSession != nullptr ? mDrmSession->getCryptoConfig() : nullptr)) {
       MINILOG_ERROR("the decoder rejected the format or its crypto configuration");
       return nullptr;
     }
@@ -685,7 +690,7 @@ DecodeVideoRenderer::createDecoder(const std::shared_ptr<MediaFormat>& inputForm
     // input format; the frame sink sees the same colour on each decoded frame.
     if (videoColorInfoListener != nullptr && decoder->getOutputFormat() != nullptr) {
       videoColorInfoListener->onVideoColorInfoChanged(
-          VideoColorInfo::fromMediaColorInfo(decoder->getOutputFormat()->getColorInfo()));
+        VideoColorInfo::fromMediaColorInfo(decoder->getOutputFormat()->getColorInfo()));
     }
   }
 
@@ -705,7 +710,43 @@ void DecodeVideoRenderer::maybeInitDecoder() {
     onDecoderInitialized(mVideoDecoder->getName(), decoderInitializedTimestamp,
       decoderInitializedTimestamp - decoderInitializingTimestamp);
     decoderCounters.decoderInitCount++;
+    publishDecoderInfo();
   }
+}
+
+void DecodeVideoRenderer::publishDecoderInfo() {
+  const char* name = mVideoDecoder != nullptr ? mVideoDecoder->getName() : nullptr;
+  const bool hardware = mVideoDecoder != nullptr && mVideoDecoder->isHardwareAccelerated();
+  {
+    const std::lock_guard<std::mutex> lock(mDecoderInfoMutex);
+    mDecoderName = name != nullptr ? name : std::string();
+  }
+  mDecoderHardware.store(hardware, std::memory_order_relaxed);
+}
+
+VideoRendererStats DecodeVideoRenderer::getVideoRendererStats() const {
+  VideoRendererStats stats;
+  {
+    const std::lock_guard<std::mutex> lock(mDecoderInfoMutex);
+    stats.decoderName = mDecoderName;
+  }
+  stats.hardwareAccelerated = mDecoderHardware.load(std::memory_order_relaxed);
+  stats.decoderInitCount = decoderCounters.decoderInitCount.load(std::memory_order_relaxed);
+  stats.decoderReleaseCount = decoderCounters.decoderReleaseCount.load(std::memory_order_relaxed);
+  stats.inputBufferCount = decoderCounters.inputBufferCount.load(std::memory_order_relaxed);
+  stats.renderedOutputBufferCount =
+    decoderCounters.renderedOutputBufferCount.load(std::memory_order_relaxed);
+  stats.skippedOutputBufferCount =
+    decoderCounters.skippedOutputBufferCount.load(std::memory_order_relaxed);
+  stats.droppedBufferCount = decoderCounters.droppedBufferCount.load(std::memory_order_relaxed);
+  stats.maxConsecutiveDroppedBufferCount =
+    decoderCounters.maxConsecutiveDroppedBufferCount.load(std::memory_order_relaxed);
+  stats.droppedToKeyframeCount = decoderCounters.droppedToKeyframeCount.load(std::memory_order_relaxed);
+  stats.totalVideoFrameProcessingOffsetUs =
+    decoderCounters.totalVideoFrameProcessingOffsetUs.load(std::memory_order_relaxed);
+  stats.videoFrameProcessingOffsetCount =
+    decoderCounters.videoFrameProcessingOffsetCount.load(std::memory_order_relaxed);
+  return stats;
 }
 
 bool DecodeVideoRenderer::feedInputBuffer() {
@@ -834,8 +875,8 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
     // that preserves the timeline timestamps; the discard flag is the last resort because not every
     // decoder propagates the sample flag to its output buffer.
     const bool reachesTarget = mPausedSeekTargetTimeUs != Definitions::kTimeUnset
-            ? bufferPresentationTimeUs >= mPausedSeekTargetTimeUs
-            : (bufferPresentationTimeUs >= positionUs || !mOutputBuffer->isDiscard());
+                                 ? bufferPresentationTimeUs >= mPausedSeekTargetTimeUs
+                                 : (bufferPresentationTimeUs >= positionUs || !mOutputBuffer->isDiscard());
     if (firstPicture || (!mPausedSeekTargetRendered && reachesTarget)) {
       mPausedSeekKeyframeRendered = true;
       if (reachesTarget) {
@@ -845,8 +886,8 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
       // position. Restore it from the reset target so the sink, the effect graph, subtitles and the
       // preview all see the timeline the application asked for.
       const int64_t mediaOffsetUs = mPausedSeekTargetTimeUs != Definitions::kTimeUnset
-              ? positionUs - mPausedSeekTargetTimeUs
-              : 0;
+                                      ? positionUs - mPausedSeekTargetTimeUs
+                                      : 0;
       renderOutputBuffer(std::move(mOutputBuffer), presentationTimeUs + mediaOffsetUs, mOutputFormat);
       mOutputBuffer = nullptr;
       return true;
@@ -943,8 +984,7 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
   if (mFrameReleaseHelper != nullptr) {
     const int64_t systemTimeNs = SystemClock::CurrentTimeNanos();
     const int64_t adjustedReleaseTimeNs = mFrameReleaseHelper->adjustReleaseTime(
-            systemTimeNs + earlyUs * 1000, bufferPresentationTimeUs, frameDurationNs,
-            frameIndex);
+      systemTimeNs + earlyUs * 1000, bufferPresentationTimeUs, frameDurationNs, frameIndex);
     earlyUs = (adjustedReleaseTimeNs - systemTimeNs) / 1000;
   }
 
@@ -1023,12 +1063,11 @@ void DecodeVideoRenderer::setVideoSizeListener(const std::shared_ptr<VideoSizeLi
   }
 }
 
-void DecodeVideoRenderer::setVideoColorInfoListener(
-    const std::shared_ptr<VideoColorInfoListener>& listener) {
+void DecodeVideoRenderer::setVideoColorInfoListener(const std::shared_ptr<VideoColorInfoListener>& listener) {
   videoColorInfoListener = listener;
   if (listener != nullptr && mInputFormat != nullptr) {
     listener->onVideoColorInfoChanged(
-        VideoColorInfo::fromMediaColorInfo(mInputFormat->getColorInfo()));
+      VideoColorInfo::fromMediaColorInfo(mInputFormat->getColorInfo()));
   }
 }
 
