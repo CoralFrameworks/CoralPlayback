@@ -17,6 +17,7 @@
 #include <coral/source/ProgressiveMediaPeriod.h>
 
 #include <coral/core/event/EventLooper.h>
+#include <coral/datasource/HttpDataSource.h>
 
 #include <minilog/log.h>
 #include <coral/utils/Assert.h>
@@ -1092,10 +1093,15 @@ bool ProgressiveMediaPeriod::ExtractingLoadable::ensureInput() {
   if (created == nullptr) {
     return false;
   }
+  // Keep the source even when opening it fails: the loader reports its HTTP status, and the source
+  // of a retry is reused when the previous attempt succeeded.
+  source->dataSource = created;
   if (!created->isOpen() && !created->open(mInputUrl)) {
+    // The default data source forwards the status of the http data source it used.
+    source->openErrorCode = created->getResponseCode();
     return false;
   }
-  source->dataSource = created;
+  source->openErrorCode = 0;
   source->length = created->getLength();
   source->input = std::make_shared<AVDefaultExtractorInput>(created, 0);
   return true;
@@ -1113,6 +1119,11 @@ void ProgressiveMediaPeriod::ExtractingLoadable::load() {
 
   if (!ensureInput()) {
     loadErrorMessage = "Unable to open the media: " + mInputUrl;
+    if (source->openErrorCode > 0) {
+      // A status makes the failure diagnosable and lets the shell classify it (404 -> not found,
+      // 401/403 -> permission) instead of calling every failed open a network error.
+      loadErrorMessage += " (HTTP " + std::to_string(source->openErrorCode) + ")";
+    }
     return;
   }
   auto& extractorInput = *source->input;

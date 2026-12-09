@@ -554,6 +554,14 @@ private:
   /** The input the extractor reads from, created with the data source. */
   std::shared_ptr<AVDefaultExtractorInput> input;
 
+  /**
+   * The HTTP status of the response when the data source could not be opened, or 0.
+   *
+   * <p>The loader reads it to report a 404/403/401 as what it is instead of the generic "unable to
+   * open the media", which classifies every failed open as a network error.
+   */
+  int openErrorCode = 0;
+
   LoadCondition loadCondition;
 
   MediaPeriod::Callback* mediaCallback;
