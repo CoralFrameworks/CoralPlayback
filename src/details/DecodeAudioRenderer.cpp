@@ -798,7 +798,7 @@ void DecodeAudioRenderer::processEndOfStream() {
 }
 
 void DecodeAudioRenderer::maybeInitDecoder() {
-  if (decoder != nullptr || !inputFormat) {
+  if (decoder != nullptr || !inputFormat || decoderInitializationFailed) {
     return;
   }
 
@@ -816,6 +816,18 @@ void DecodeAudioRenderer::maybeInitDecoder() {
   MINILOG_DEBUG("initializationDurationMs: {}", (codecInitializedTimestamp - codecInitializingTimestamp));
 #endif
   decoderCounters.decoderInitCount++;
+  if (decoder == nullptr) {
+    // No factory produced a decoder for this format (for example an audio codec the FFmpeg build
+    // does not carry). Retrying on every render pass burned the whole playback thread; skip the
+    // track once instead so a video-only file still plays and a mixed file keeps its video.
+    decoderInitializationFailed = true;
+    MINILOG_ERROR("no audio decoder for {}; skipping the track", inputFormat->getMimeType());
+    if (audioSink != nullptr) {
+      processEndOfStream();
+    } else {
+      inputStreamEnded = true;
+    }
+  }
 }
 
 void DecodeAudioRenderer::createDecoder(const std::shared_ptr<MediaFormat>& format) {
@@ -900,7 +912,24 @@ void DecodeAudioRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
   }
   auto oldFormat = std::move(inputFormat);
   inputFormat = formatHolder.format;
+  decoderInitializationFailed = false;
   MINILOG_INFO("input format:{}", inputFormat->toString());
+  // HLS re-reports the same track format for every segment. Releasing and recreating the decoder
+  // for an unchanged sample rate/channel count/csd wastes a decoder per segment (and can starve the
+  // stop message); only a real configuration change needs a new decoder.
+  const bool sameConfiguration =
+    decoder != nullptr && oldFormat != nullptr &&
+    oldFormat->getMimeType() == inputFormat->getMimeType() &&
+    oldFormat->getSampleRate() == inputFormat->getSampleRate() &&
+    oldFormat->getChannelCount() == inputFormat->getChannelCount() &&
+    oldFormat->csdList() == inputFormat->csdList();
+  if (sameConfiguration) {
+    // A repeated report of the same track (HLS does this per segment): keep the decoder and the
+    // configured output stream, only refresh the gapless metadata.
+    encoderDelay = inputFormat->getEncoderDelay();
+    encoderPadding = inputFormat->getEncoderPadding();
+    return;
+  }
   if (decoder == nullptr) {
     maybeInitDecoder();
   } else {

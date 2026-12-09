@@ -222,6 +222,8 @@ private:
 
   int decoderReinitializationState;
   bool decoderReceivedBuffers;
+  /** True after no factory could create a decoder for the current input format. */
+  bool decoderInitializationFailed = false;
   bool audioTrackNeedsConfigure;
 
   int64_t currentPositionUs;
