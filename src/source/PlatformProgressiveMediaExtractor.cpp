@@ -45,8 +45,19 @@ int PlatformProgressiveMediaExtractor::sniff(AVExtractorInput& input) {
     // The extractor that reads the input of the reader is preferred: the bytes it consumes are then the
     // bytes the reader measures, so the period sees the progress of the extractor of the platform, and
     // the loading is bounded by the load control exactly as it is for a built-in extractor.
-    ExtractorFactory* factory = extractorFactory_ != nullptr ? extractorFactory_.get()
-                                                             : CreateBuiltinExtractorFactory().get();
+    // The built-in factory has to outlive the call: `CreateBuiltinExtractorFactory()` returns a
+    // unique_ptr, and taking `.get()` from the temporary left `factory` dangling. On a read error
+    // during sniff (a stalled HTTP source) the freed factory's vtable was dereferenced and the
+    // loader thread crashed with EXC_BAD_ACCESS.
+    std::unique_ptr<ExtractorFactory> builtinFactory;
+    ExtractorFactory* factory = extractorFactory_.get();
+    if (factory == nullptr) {
+      builtinFactory = CreateBuiltinExtractorFactory();
+      factory = builtinFactory.get();
+    }
+    if (factory == nullptr) {
+      return AVExtractorsFactory::kSniffResultNone;
+    }
     extractor_ = factory->createInputExtractor(url_);
     if (extractor_ != nullptr) {
       // The media is opened from the input by this sniff, and the tracks the media holds are declared by
