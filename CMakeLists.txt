@@ -325,6 +325,7 @@ set(PUBLIC_HDRS
     include/coral/playback/NullThumbnailProvider.h
     include/coral/playback/PlaybackInfo.h
     include/coral/playback/Parameters.h
+    include/coral/playback/EmbeddedSubtitleReader.h
     include/coral/playback/Player.h
     include/coral/playback/Renderer.h
     include/coral/playback/StandaloneClock.h
@@ -449,6 +450,7 @@ set(SRCS
     src/details/AvLivePlayer.h
     src/details/BaseRenderer.cpp
     src/details/BaseRenderer.h
+    src/EmbeddedSubtitleReader.cpp
     src/details/BiquadEqualizer.cpp
     src/details/BiquadEqualizer.h
     src/details/LoudnessNormalizer.cpp
