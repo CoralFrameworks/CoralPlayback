@@ -91,6 +91,9 @@ public:
    */
   void setEqualizerBandGains(std::vector<float> gainsDb);
 
+  /** Sets the stereo balance (-1 left only … +1 right only), applied before the sink. */
+  void setBalance(float balance);
+
   /** Returns a snapshot of this renderer's decoder and sink counters. */
   [[nodiscard]] AudioRendererStats getRenderStats() const;
 
@@ -200,6 +203,8 @@ private:
   /** The equalizer that runs before the sink, and the gains it was configured with. */
   std::unique_ptr<BiquadEqualizer> equalizer;
   std::vector<float> equalizerGainsDb;
+  /** Stereo balance: -1 left only, 0 centred, +1 right only. */
+  std::atomic<float> mBalance{ 0.0f };
   /** Reused for the processed chunk; owned here so the audio thread does not allocate per write. */
   std::vector<uint8_t> equalizerScratch;
   /** The decoder output format the sink was configured with, for {@link #reconfigureEqualizer}. */
@@ -235,6 +240,9 @@ private:
   bool allowPositionDiscontinuity;
   bool inputStreamEnded;
   bool outputStreamEnded;
+  /** Position and time of the last render invocation, used to detect a stalled boundary clock. */
+  int64_t lastRenderPositionUs = Definitions::kTimeUnset;
+  int64_t lastRenderAdvanceMs = 0;
 
   class OutputSinkListener final : public AudioOutputSink::Listener {
   private:

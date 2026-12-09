@@ -61,7 +61,16 @@ public:
 
   void setCurrentStreamFinal() override { streamIsFinal = true; }
 
+  void setCurrentStreamFinal(int64_t streamEndPositionUs) override {
+    this->streamEndPositionUs = streamEndPositionUs;
+    streamIsFinal = true;
+  }
+
   bool isCurrentStreamFinal() override { return streamIsFinal; }
+
+  bool isStreamExhausted() override {
+    return hasReadStreamToEnd() || (streamIsFinal && !isSourceReady());
+  }
 
   void maybeThrowStreamError() override;
 
@@ -248,6 +257,13 @@ protected:
    */
   bool isSourceReady() const;
 
+protected:
+  /** Whether the player has marked the current stream (and all following ones) as final. */
+  [[nodiscard]] bool isStreamFinal() const { return streamIsFinal; }
+
+  /** The renderer-time position the final stream ends at, or `kTimeUnset` for the source's end. */
+  [[nodiscard]] int64_t getStreamEndPositionUs() const { return streamEndPositionUs; }
+
 private:
   static std::vector<std::shared_ptr<MediaFormat>>
   getFormats(const std::shared_ptr<TrackSelection>& trackSelection);
@@ -261,6 +277,8 @@ private:
   std::vector<std::shared_ptr<MediaFormat>> streamFormats;
   int64_t streamOffsetUs;
   int64_t lastResetPositionUs;
+  /** The renderer-time position the final stream ends at, or `kTimeUnset` for the source's end. */
+  int64_t streamEndPositionUs = Definitions::kTimeUnset;
   int64_t readingPositionUs;
   bool streamIsFinal;
 };

@@ -54,8 +54,12 @@ class PlatformProgressiveMediaExtractor final : public ProgressiveMediaExtractor
 public:
   /**
    * @param url The uri of the media, which the extractor of the platform opens itself.
+   * @param factory The factory of the extractor that demuxes the media, or null to use the factory of
+   *        the platform. The FFmpeg factory is injected for the containers the platform cannot read,
+   *        e.g. the program stream of `.mpg`.
    */
-  explicit PlatformProgressiveMediaExtractor(std::string url) noexcept;
+  explicit PlatformProgressiveMediaExtractor(std::string url,
+    std::unique_ptr<ExtractorFactory> factory = nullptr) noexcept;
 
   ~PlatformProgressiveMediaExtractor() override;
 
@@ -99,6 +103,8 @@ private:
   void endTracks() override;
 
   std::string url_;
+  /** The factory of the extractor, or null when the factory of the platform reads the media. */
+  std::unique_ptr<ExtractorFactory> extractorFactory_;
 
   /** The output of the period, which the tracks of the platform extractor are declared to. */
   AVExtractorOutput* output_ = nullptr;

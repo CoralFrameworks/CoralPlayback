@@ -1819,6 +1819,17 @@ void AvLivePlayer::doSomeWork() {
       // the delay before the next invocation of this method.
       renderer->render(rendererPositionUs, rendererPositionElapsedRealtimeUs);
       renderersEnded = renderersEnded && renderer->isEnded();
+      // A decoder that rejected the stream (an unsupported profile, a corrupt packet) reports it
+      // once, so the application can retry the media with another decoder instead of showing a
+      // black stage with no reason.
+      if (auto* videoRenderer = dynamic_cast<DecodeVideoRenderer*>(renderer.get());
+          videoRenderer != nullptr && videoRenderer->hasDecoderError() && !videoDecoderErrorReported) {
+        videoDecoderErrorReported = true;
+        MINILOG_WARN("the video decoder rejected the stream; reporting it to the application");
+        dispatchPlayerEvent([](EventListener& listener) {
+          listener.onVideoDecoderError("the video decoder could not decode the stream");
+        });
+      }
       // Determine whether the renderer allows playback to continue. Playback
       // can continue if the renderer is ready or ended. Also continue playback
       // if the renderer is reading ahead into the next stream or is waiting for
@@ -1829,7 +1840,7 @@ void AvLivePlayer::doSomeWork() {
       const auto isWaitingForNextStream =
         !isReadingAhead &&
         playingPeriodHolder->getNext() != nullptr &&
-        renderer->hasReadStreamToEnd();
+        (renderer->hasReadStreamToEnd() || renderer->isCurrentStreamFinal());
       const auto allowsPlayback =
         isReadingAhead ||
         isWaitingForNextStream ||
@@ -2988,7 +2999,7 @@ void AvLivePlayer::maybeUpdateReadingPeriod() {
       && readingPeriodHolder->getMediaPeriod()->readDiscontinuity() != Definitions::kTimeUnset) {
     // The new period starts with a discontinuity, so the renderers will play out all data, then
     // be disabled and re-enabled when they start playing the next period.
-    setAllRendererStreamsFinal();
+    setAllRendererStreamsFinal(readingPeriodHolder->getStartPositionRendererTime());
     return;
   }
 
@@ -3001,6 +3012,9 @@ void AvLivePlayer::maybeUpdateReadingPeriod() {
       auto oldConfig = oldTrackSelectorResult->getConfiguration(i);
       auto newConfig = newTrackSelectorResult->getConfiguration(i);
       if (!newRendererEnabled || newConfig != oldConfig || isNoSampleRenderer) {
+        // The old stream ends where the new period starts in renderer time: the source will not
+        // deliver an EOS sample for it now that reading has moved on.
+        renderers[i]->setCurrentStreamFinal(readingPeriodHolder->getStartPositionRendererTime());
         renderers[i]->setCurrentStreamFinal();
       }
     }
@@ -3043,7 +3057,9 @@ bool AvLivePlayer::replaceStreamsOrDisableRendererForTransition() {
         readingPeriodHolder->getSampleStream(i),
         readingPeriodHolder->getStartPositionRendererTime(),
         readingPeriodHolder->getRendererOffset());
-    } else if (renderer->isEnded()) {
+    } else if (renderer->isEnded() || renderer->isStreamExhausted()) {
+      // The renderer played out everything the old period owns: disable it so the next period can
+      // enable it with its own streams instead of waiting for an EOS sample that never comes.
       disableRenderer(renderer);
     } else {
       // We need to wait until rendering finished before disabling the renderer.
@@ -3089,9 +3105,21 @@ bool AvLivePlayer::shouldAdvancePlayingPeriod() {
     return false;
   }
   auto nextPlayingHolder = playingPeriodHolder->getNext();
-  return nextPlayingHolder != nullptr
-         && rendererPositionUs >= nextPlayingHolder->getStartPositionRendererTime()
-         && nextPlayingHolder->isAllRenderersEnabled();
+  if (nextPlayingHolder == nullptr || !nextPlayingHolder->isAllRenderersEnabled()) {
+    return false;
+  }
+  // A stream whose last frame was dropped or whose end-of-stream sample never arrived leaves the
+  // clock parked at the boundary; without this the player would sit at the end of the period.
+  const int64_t nowMs = SystemClock::ElapsedRealtime();
+  if (lastClockPositionUs != rendererPositionUs) {
+    lastClockPositionUs = rendererPositionUs;
+    lastClockChangeMs = nowMs;
+  }
+  const bool clockStalled = lastClockChangeMs != 0 && nowMs - lastClockChangeMs > 300;
+  if (clockStalled) {
+    MINILOG_INFO("the clock stalled at {}us, advancing past the boundary", rendererPositionUs);
+  }
+  return rendererPositionUs >= nextPlayingHolder->getStartPositionRendererTime() || clockStalled;
 }
 
 bool AvLivePlayer::hasReadingPeriodFinishedReading() {
@@ -3111,9 +3139,9 @@ bool AvLivePlayer::hasReadingPeriodFinishedReading() {
   return true;
 }
 
-void AvLivePlayer::setAllRendererStreamsFinal() {
+void AvLivePlayer::setAllRendererStreamsFinal(const int64_t streamEndPositionUs) {
   for (auto& renderer: renderers) {
-    renderer->setCurrentStreamFinal();
+    renderer->setCurrentStreamFinal(streamEndPositionUs);
   }
 }
 
@@ -3297,6 +3325,37 @@ PlaybackInfo AvLivePlayer::handlePositionDiscontinuity(
   return newPlaybackInfo;
 }
 
+void AvLivePlayer::setVideoRotation(const int degrees) {
+  videoRotationOverride.store(degrees, std::memory_order_relaxed);
+  applyVideoRotation();
+}
+
+int AvLivePlayer::getVideoRotation() const { return videoRotationOverride.load(std::memory_order_relaxed); }
+
+void AvLivePlayer::applyVideoRotation() {
+  const int degrees = videoRotationOverride.load(std::memory_order_relaxed);
+  for (auto& renderer: renderers) {
+    if (auto* video = dynamic_cast<DecodeVideoRenderer*>(renderer.get()); video != nullptr) {
+      video->setRotationOverride(degrees);
+    }
+  }
+}
+
+void AvLivePlayer::setAudioBalance(const float balance) {
+  audioBalance.store(std::clamp(balance, -1.0f, 1.0f), std::memory_order_relaxed);
+  applyAudioBalance();
+}
+
+float AvLivePlayer::getAudioBalance() const { return audioBalance.load(std::memory_order_relaxed); }
+
+void AvLivePlayer::applyAudioBalance() {
+  const float balance = audioBalance.load(std::memory_order_relaxed);
+  for (auto& renderer: renderers) {
+    if (auto* audio = dynamic_cast<DecodeAudioRenderer*>(renderer.get()); audio != nullptr) {
+      audio->setBalance(balance);
+    }
+  }
+}
 void AvLivePlayer::enableRenderers() {
   auto rendererWasEnabledFlags = std::vector<bool>(renderers.size(), false);
   enableRenderers(rendererWasEnabledFlags);

@@ -170,6 +170,10 @@ public:
 
   void setVideoMirror(bool horizontal, bool vertical) override;
 
+  void setVideoRotation(int degrees) override;
+
+  [[nodiscard]] int getVideoRotation() const override;
+
   void setVideoColorAdjustments(const VideoColorAdjustments& adjustments) override;
 
   [[nodiscard]] VideoColorAdjustments getVideoColorAdjustments() const override;
@@ -177,6 +181,10 @@ public:
   void setAudioEqualizerBandGains(const std::vector<float>& gainsDb) override;
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
+
+  void setAudioBalance(float balance) override;
+
+  [[nodiscard]] float getAudioBalance() const override;
 
   [[nodiscard]] bool isCurrentMediaItemLive() const override;
 

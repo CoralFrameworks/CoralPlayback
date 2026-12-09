@@ -251,10 +251,41 @@ public:
   virtual void setCurrentStreamFinal() = 0;
 
   /**
+   * Marks the current stream final at @p streamEndPositionUs (renderer time), which is how a playlist
+   * transition ends a stream the source no longer feeds: the renderer treats its position reaching
+   * that end as the end of the stream instead of waiting for an EOS sample that will never arrive.
+   *
+   * @param streamEndPositionUs the position the stream ends at, or {@link Definitions::kTimeUnset}
+   *        to wait for the source's own end-of-stream.
+   */
+  virtual void setCurrentStreamFinal(int64_t streamEndPositionUs) {
+    static_cast<void>(streamEndPositionUs);
+    setCurrentStreamFinal();
+  }
+
+  /**
    * Returns whether the stream will be the final one supplied before
    * the stream is next disabled or reset.
    */
   virtual bool isCurrentStreamFinal() = 0;
+
+  /**
+   * Returns whether the current stream has nothing left to deliver, either because all its samples
+   * were read or because the player marked it final at a playlist boundary and the stream is no
+   * longer ready. A boundary stream does not always produce an end-of-stream sample (the reading
+   * period has already moved on), so the player uses this instead of waiting for it.
+   */
+  virtual bool isStreamExhausted() {
+    return false;
+  }
+
+  /**
+   * Returns whether the decoder behind this renderer rejected the stream. The player reports it once
+   * per stream so the application can switch to a decoder that supports the format.
+   */
+  virtual bool hasDecoderError() const {
+    return false;
+  }
 
   /**
    * Throws an error that's preventing the renderer from reading from its {@link

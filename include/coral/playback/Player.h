@@ -164,6 +164,13 @@ public:
      */
     virtual void onPlayerError(const std::string& errorMessage) {}
 
+    /**
+     * Called when a video decoder rejects the stream (an unsupported profile, 4:2:2, 10-bit, ...).
+     * Playback continues without a picture; the application can reopen the item with a decoder that
+     * handles it instead of showing a black stage.
+     */
+    virtual void onVideoDecoderError(const std::string& message) {}
+
     /** Called when the cues that the player renders change, including the empty group. */
     virtual void onCues(const AVCueGroup& cueGroup) {}
 
@@ -291,6 +298,21 @@ public:
   }
 
   /**
+   * Balances the two stereo channels.
+   *
+   * @param balance `-1` keeps only the left channel, `0` is centred, `+1` keeps only the right one.
+   *        The gain is applied after the equalizer and before the sink.
+   */
+  virtual void setAudioBalance(float balance) {
+    static_cast<void>(balance);
+  }
+
+  /** Returns the balance requested with {@link #setAudioBalance}. */
+  [[nodiscard]] virtual float getAudioBalance() const {
+    return 0.0f;
+  }
+
+  /**
    * A crop rectangle in normalised source coordinates.
    *
    * <p>The default `0,0,1,1` is the whole frame. The player fits the *cropped* image, so cropping a
@@ -337,6 +359,22 @@ public:
   virtual void setVideoMirror(bool horizontal, bool vertical) {
     static_cast<void>(horizontal);
     static_cast<void>(vertical);
+  }
+
+  /**
+   * Rotates the picture by a user-selected angle.
+   *
+   * @param degrees `0`, `90`, `180`, `270`, or `-1` to use the rotation the container reports (the
+   *        default). The rotation is applied before fitting, so a portrait clip turned sideways is
+   *        fitted as landscape.
+   */
+  virtual void setVideoRotation(const int degrees) {
+    static_cast<void>(degrees);
+  }
+
+  /** Returns the rotation requested with {@link setVideoRotation}; `-1` means the container's. */
+  [[nodiscard]] virtual int getVideoRotation() const {
+    return -1;
   }
 
   /**

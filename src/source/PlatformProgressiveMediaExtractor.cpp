@@ -24,8 +24,10 @@
 
 namespace coral {
 
-PlatformProgressiveMediaExtractor::PlatformProgressiveMediaExtractor(std::string url) noexcept
-  : url_(std::move(url)) {
+PlatformProgressiveMediaExtractor::PlatformProgressiveMediaExtractor(std::string url,
+    std::unique_ptr<ExtractorFactory> factory) noexcept
+  : url_(std::move(url)),
+    extractorFactory_(std::move(factory)) {
 }
 
 PlatformProgressiveMediaExtractor::~PlatformProgressiveMediaExtractor() { release(); }
@@ -43,7 +45,9 @@ int PlatformProgressiveMediaExtractor::sniff(AVExtractorInput& input) {
     // The extractor that reads the input of the reader is preferred: the bytes it consumes are then the
     // bytes the reader measures, so the period sees the progress of the extractor of the platform, and
     // the loading is bounded by the load control exactly as it is for a built-in extractor.
-    extractor_ = CreateBuiltinExtractorFactory()->createInputExtractor(url_);
+    ExtractorFactory* factory = extractorFactory_ != nullptr ? extractorFactory_.get()
+                                                             : CreateBuiltinExtractorFactory().get();
+    extractor_ = factory->createInputExtractor(url_);
     if (extractor_ != nullptr) {
       // The media is opened from the input by this sniff, and the tracks the media holds are declared by
       // the initialization that follows: a container the platform cannot read is reported as not
@@ -59,7 +63,7 @@ int PlatformProgressiveMediaExtractor::sniff(AVExtractorInput& input) {
     // The platform has no extractor that reads the input of the reader, so the media is opened by its url
     // and the extractor reads it itself. It is created here rather than in `init`, because the fallback
     // of a period is initialized even when a built-in extractor reads the media.
-    extractor_ = CreateBuiltinExtractorFactory()->createExtractor(url_, /* platform= */ true);
+    extractor_ = factory->createExtractor(url_, /* platform= */ true);
     if (extractor_ == nullptr) {
       return AVExtractorsFactory::kSniffResultNone;
     }

@@ -121,6 +121,10 @@ public:
 
   void setVideoMirror(bool horizontal, bool vertical) override;
 
+  void setVideoRotation(int degrees) override;
+
+  [[nodiscard]] int getVideoRotation() const override;
+
   void setVideoColorAdjustments(const VideoColorAdjustments& adjustments) override;
 
   [[nodiscard]] VideoColorAdjustments getVideoColorAdjustments() const override;
@@ -128,6 +132,10 @@ public:
   void setAudioEqualizerBandGains(const std::vector<float>& gainsDb) override;
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
+
+  void setAudioBalance(float balance) override;
+
+  [[nodiscard]] float getAudioBalance() const override;
 
   [[nodiscard]] bool isCurrentMediaItemLive() const override;
 
@@ -517,9 +525,15 @@ private:
 
   void setVideoMirrorInternal(int flags);
 
+  /** Sends the user rotation to every video renderer (an override, or `-1` for the container's). */
+  void applyVideoRotation();
+
   void setVideoColorAdjustmentsInternal(const VideoColorAdjustments& adjustments);
 
   void applyAudioEqualizer(const std::vector<float>& gainsDb);
+
+  /** Sends the stored balance to every audio renderer. */
+  void applyAudioBalance();
 
   void applyVideoCrop(const VideoCropRect& crop);
 
@@ -588,7 +602,7 @@ private:
 
   bool hasReadingPeriodFinishedReading();
 
-  void setAllRendererStreamsFinal();
+  void setAllRendererStreamsFinal(int64_t streamEndPositionUs);
 
   void handlePeriodPrepared(const std::shared_ptr<MediaPeriod>& mediaPeriod);
 
@@ -730,6 +744,7 @@ private:
    */
   static constexpr int64_t PLAYBACK_BUFFER_EMPTY_THRESHOLD_US = 500000;
 
+
   struct SeekPosition {
     std::shared_ptr<Timeline> timeline;
     int windowIndex;
@@ -853,6 +868,8 @@ private:
   std::atomic<int64_t> pendingVideoFramePositionUs { 0 };
   std::atomic<SubtitleRenderMode> subtitleRenderMode{ SubtitleRenderMode::kAuto };
   std::atomic<VideoScaleMode> videoScaleMode{ VideoScaleMode::Fit };
+  /** A user rotation override: 0/90/180/270, or -1 to use the container's display rotation. */
+  std::atomic<int> videoRotationOverride{ -1 };
 
   /**
    * The requested colour adjustments. Four atomics rather than one struct so the application thread
@@ -865,6 +882,9 @@ private:
 
   /** The requested equalizer gains; guarded because the application reads them back. */
   std::vector<float> audioEqualizerGains;
+
+  /** Stereo balance: -1 left only, 0 centred, +1 right only. */
+  std::atomic<float> audioBalance{ 0.0f };
 
   /** The requested source crop, kept even while the effect graph does not exist yet. */
   std::atomic<float> cropLeft{ 0.0f };
@@ -900,6 +920,12 @@ private:
   int enabledRendererCount;
   std::optional<SeekPosition> pendingInitialSeekPosition;
   int64_t rendererPositionUs;
+  /** The renderer position and time it last changed, to detect a clock that stalled at a boundary. */
+  int64_t lastClockPositionUs = Definitions::kTimeUnset;
+  /** True once the current stream reported a decoder error to the application. */
+  bool videoDecoderErrorReported = false;
+  int64_t lastClockChangeMs = 0;
+
 
   //!< internal messages
   static constexpr int MSG_PREPARE = 0;
@@ -970,6 +996,8 @@ private:
   static constexpr int MSG_SET_VIDEO_COLOR_ADJUSTMENTS = 37;
   static constexpr int MSG_SET_AUDIO_EQUALIZER = 38;
   static constexpr int MSG_SET_VIDEO_CROP = 39;
+  static constexpr int MSG_SET_VIDEO_ROTATION = 40;
+  static constexpr int MSG_SET_AUDIO_BALANCE = 41;
 
   static constexpr int64_t ACTIVE_INTERVAL_MS = 10;
   static constexpr int64_t IDLE_INTERVAL_MS = 1000;

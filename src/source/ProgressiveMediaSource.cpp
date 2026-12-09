@@ -99,9 +99,22 @@ ProgressiveMediaSource::createDefaultExtractorFactory(const std::string& url) {
 #endif
     auto extractor = std::make_shared<DefaultProgressiveMediaExtractor>(
         AVExtractorsFactory::createDefault(fileType));
-    // A container that none of the extractors of the module recognizes is read by the extractor of
-    // the platform, which opens the media itself. Both are driven the same way by the period, so the
-    // container formats of the module and the ones of the platform share a single media source.
+    // A container that none of the extractors of the module recognizes is read by another extractor,
+    // which opens the media itself. Both are driven the same way by the period, so the container
+    // formats of the module and the ones of the two fallbacks share a single media source.
+    //
+    // The platform has no MPEG program stream reader, so the fallback of a `.mpg` is FFmpeg: its
+    // demuxer reads the pack and PES structure of the container and gives the samples and the
+    // duration that the program stream itself does not state. The extractor of the module
+    // (`MpegPsExtractor`) is kept for the builds without FFmpeg.
+
+    if (fileType == FileTypes::PS) {
+      if (auto ffmpegFactory = CreateFfmpegExtractorFactory(); ffmpegFactory != nullptr) {
+        extractor->setFallback(std::make_shared<PlatformProgressiveMediaExtractor>(url,
+            std::move(ffmpegFactory)));
+        return extractor;
+      }
+    }
     extractor->setFallback(std::make_shared<PlatformProgressiveMediaExtractor>(url));
     return extractor;
   };

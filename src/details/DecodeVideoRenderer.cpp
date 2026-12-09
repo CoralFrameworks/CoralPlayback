@@ -325,6 +325,20 @@ void DecodeVideoRenderer::releaseDecoder() {
   mVideoDecoder.reset();
 }
 
+void DecodeVideoRenderer::setRotationOverride(const int degrees) {
+  mRotationOverrideDegrees.store(degrees, std::memory_order_relaxed);
+  applyRotation();
+}
+
+void DecodeVideoRenderer::applyRotation() {
+  if (mVideoEffectGraph == nullptr) {
+    return;
+  }
+  const int override = mRotationOverrideDegrees.load(std::memory_order_relaxed);
+  const int degrees = override >= 0 ? override
+                                    : (mInputFormat != nullptr ? mInputFormat->getRotation() : 0);
+  mVideoEffectGraph->setVideoRotation(degrees);
+}
 void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
   if (formatHolder.format == nullptr) {
     // See DecodeAudioRenderer::onInputFormatChanged: a format read without a format is ignored rather
@@ -340,7 +354,7 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
   if (mVideoEffectGraph != nullptr) {
     // The extractor reports the display rotation; applying it to the layout keeps a portrait clip
     // upright even when its coded dimensions are landscape.
-    mVideoEffectGraph->setVideoRotation(mInputFormat->getRotation());
+    applyRotation();
   }
   if (videoColorInfoListener != nullptr) {
     videoColorInfoListener->onVideoColorInfoChanged(
@@ -917,6 +931,12 @@ bool DecodeVideoRenderer::processOutputBuffer(int64_t positionUs, int64_t elapse
   }
 
   int64_t earlyUs = mOutputBuffer->timeUs() - positionUs;
+  if (isStreamFinal() && getStreamEndPositionUs() != Definitions::kTimeUnset) {
+    // The final stream ends at a boundary the source will not signal with an end-of-stream sample:
+    // its last frame may reach the renderer after the clock passed that boundary, so it is rendered
+    // instead of being dropped as late. ExoPlayer drains the tail of a final stream the same way.
+    earlyUs = 0;
+  }
   if (!hasOutput()) {
     // Skip frames in sync with playback, so we'll be at the right frame if the mode changes.
     if (isBufferLate(earlyUs)) {

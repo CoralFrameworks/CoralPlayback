@@ -104,6 +104,7 @@ void BaseRenderer::reset() {
   formatHolder.clear();
   onReset();
   stream = nullptr;
+  streamEndPositionUs = Definitions::kTimeUnset;
 }
 
 std::shared_ptr<SelectionCapabilities> BaseRenderer::getCapabilities() {
@@ -121,6 +122,14 @@ BaseRenderer::readSource(FormatHolder& newFormatHolder, AVPacketBuffer* buffer, 
     return ReadDataResult::kResultNothingRead;
   }
   auto result = stream->readData(newFormatHolder, buffer, formatRequired);
+  if (result == ReadDataResult::kResultNothingRead && streamIsFinal && hasReadStreamToEnd()) {
+    // The end-of-stream sample was already handed out (and swallowed, because the stream was not
+    // final at that time) when the reading period moved on. A sample source does not repeat it, so
+    // the renderer would never see the end of its stream and the period transition would block on
+    // it. Synthesize the end-of-stream buffer instead.
+    buffer->setFlags(coral::AVBuffer::Flags::kEndOfStream);
+    return ReadDataResult::kResultBufferRead;
+  }
   if (result == ReadDataResult::kResultBufferRead) {
     if (buffer->isEndOfStream()) {
       readingPositionUs = Definitions::kTimeEndOfSource;

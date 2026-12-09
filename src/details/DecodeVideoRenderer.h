@@ -71,6 +71,13 @@ public:
 
   [[nodiscard]] bool hasVideoEffectGraph() const noexcept { return mVideoEffectGraph != nullptr; }
 
+  /**
+   * Overrides the display rotation applied to the effect graph.
+   *
+   * @param degrees `0`, `90`, `180`, `270`, or `-1` to use the rotation the extractor reported.
+   */
+  void setRotationOverride(int degrees);
+
   void setOutputSurface(const std::shared_ptr<VideoSurface>& surface);
 
   /**
@@ -99,6 +106,10 @@ public:
   bool isReady() override;
 
   bool isEnded() override;
+
+  bool hasDecoderError() const override {
+    return mVideoDecoder != nullptr && mVideoDecoder->hasDecodeError();
+  }
 
   void handleMessage(int type, const Message* msg) override;
 
@@ -166,6 +177,9 @@ private:
   void releaseDecoder();
 
   void onInputFormatChanged(FormatHolder& formatHolder);
+
+  /** Applies the override, or the extractor's rotation when there is none. */
+  void applyRotation();
 
   void onQueueInputBuffer(const std::shared_ptr<AVPacketBuffer>& buffer);
 
@@ -432,6 +446,8 @@ private:
   std::shared_ptr<VideoSurface> mSurface;
   //!< the effect graph when the player is in effect mode
   std::shared_ptr<VideoEffectGraph> mVideoEffectGraph;
+  /** A user rotation override, or `-1` to apply the extractor's display rotation. */
+  std::atomic<int> mRotationOverrideDegrees{ -1 };
   //!< the platform frame adapter for the effect graph, or null
   std::shared_ptr<VideoFrameSink> mFrameSink;
   //!< the decoder surface the sink's input samples, or null for CPU frames

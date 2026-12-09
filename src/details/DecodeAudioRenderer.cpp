@@ -15,6 +15,7 @@
  */
 
 #include "DecodeAudioRenderer.h"
+
 #include "TraceUtil.h"
 
 #include <coral/audio/AudioTypes.h>
@@ -34,6 +35,91 @@
 using namespace utils;
 
 namespace coral {
+
+namespace {
+
+/**
+ * Folds a multichannel frame into stereo with the ITU-R BS.775 coefficients.
+ *
+ * <p>The Windows sink is opened in shared-exclusive mode on the default device, which is stereo on
+ * most PCs; handing it six channels fails to open and stalls playback. Folding here (rather than in
+ * the decoder) keeps the deck's channel count visible in the statistics while the sink gets a format
+ * it can actually play. LFE is folded at half gain so a loud effect channel does not clip the mix.
+ */
+std::shared_ptr<AVSampleBuffer> downmixToStereo(const std::shared_ptr<AVSampleBuffer>& buffer) {
+  const AudioConfiguration config = buffer->getConfiguration();
+  const uint8_t* samples = buffer->array();
+  const size_t totalBytes = buffer->size();
+  if (samples == nullptr || totalBytes == 0 || config.channelCount <= 2) return nullptr;
+  const size_t bytesPerSample = MediaUtils::getBytesPerFrame(config.sampleFormat, 1);
+  if (bytesPerSample == 0) return nullptr;
+  const size_t bytesPerFrame = bytesPerSample * config.channelCount;
+  const size_t frames = totalBytes / bytesPerFrame;
+  if (frames == 0) return nullptr;
+
+  auto mixed = std::make_shared<AVSampleBuffer>(
+    AudioConfiguration(config.sampleRate, 2, config.sampleFormat));
+  const uint32_t outBytes = static_cast<uint32_t>(frames * bytesPerSample * 2);
+  mixed->init(buffer->timeUs(), outBytes);
+  auto block = mixed->data();
+  if (block == nullptr) return nullptr;
+  std::memset(block->array(), 0, outBytes);
+
+  // FL, FR, FC, LFE, BL, BR, SL, SR; extra channels are folded into both sides at a lower gain.
+  constexpr float kCenter = 0.707f;
+  constexpr float kSurround = 0.707f;
+  constexpr float kLfe = 0.5f;
+  constexpr float kExtra = 0.5f;
+  const auto readSample = [&](const size_t frame, const uint32_t channel) {
+    const uint8_t* sample = samples + frame * bytesPerFrame + channel * bytesPerSample;
+    if (config.sampleFormat == AudioSampleFormat::kFloat) {
+      return *reinterpret_cast<const float*>(sample);
+    }
+    if (config.sampleFormat == AudioSampleFormat::kInt16) {
+      return static_cast<float>(*reinterpret_cast<const int16_t*>(sample)) / 32768.0f;
+    }
+    if (config.sampleFormat == AudioSampleFormat::kInt32) {
+      return static_cast<float>(*reinterpret_cast<const int32_t*>(sample)) / 2147483648.0f;
+    }
+    return 0.0f;
+  };
+  const auto writeSample = [&](uint8_t* destination, const float value) {
+    const float clamped = std::clamp(value, -1.0f, 1.0f);
+    if (config.sampleFormat == AudioSampleFormat::kFloat) {
+      *reinterpret_cast<float*>(destination) = clamped;
+    } else if (config.sampleFormat == AudioSampleFormat::kInt16) {
+      *reinterpret_cast<int16_t*>(destination) = static_cast<int16_t>(clamped * 32767.0f);
+    } else if (config.sampleFormat == AudioSampleFormat::kInt32) {
+      *reinterpret_cast<int32_t*>(destination) = static_cast<int32_t>(clamped * 2147483647.0f);
+    }
+  };
+
+  const uint32_t channels = config.channelCount;
+  for (size_t frame = 0; frame < frames; ++frame) {
+    float left = 0.0f;
+    float right = 0.0f;
+    for (uint32_t channel = 0; channel < channels; ++channel) {
+      const float sample = readSample(frame, channel);
+      switch (channel) {
+        case 0: left += sample; break;
+        case 1: right += sample; break;
+        case 2: left += sample * kCenter; right += sample * kCenter; break;
+        case 3: left += sample * kLfe; right += sample * kLfe; break;
+        case 4: left += sample * kSurround; break;
+        case 5: right += sample * kSurround; break;
+        case 6: left += sample * kSurround; break;
+        case 7: right += sample * kSurround; break;
+        default: left += sample * kExtra; right += sample * kExtra; break;
+      }
+    }
+    uint8_t* destination = block->array() + frame * bytesPerSample * 2;
+    writeSample(destination, left);
+    writeSample(destination + bytesPerSample, right);
+  }
+  return mixed;
+}
+
+} // namespace
 
 DecodeAudioRenderer::DecodeAudioRenderer()
   : DecodeAudioRenderer(AudioOutputSink::CreateOutput()) {
@@ -110,6 +196,40 @@ void DecodeAudioRenderer::render(int64_t positionUs, int64_t elapsedRealtimeUs) 
     audioSink->playToEndOfStream();
     return;
   }
+  if (isStreamFinal() && getStreamEndPositionUs() != Definitions::kTimeUnset &&
+      positionUs >= getStreamEndPositionUs()) {
+    // A playlist transition moved reading on before the source delivered an EOS sample, so the
+    // stream ends at the boundary the player gave us: let the sink drain and end the stream here.
+    inputStreamEnded = true;
+    processEndOfStream();
+    return;
+  }
+
+  if (isStreamFinal() && inputStreamEnded == false && isSourceReady() == false) {
+    // The old period's sample stream has no more data and will not deliver an end-of-stream sample
+    // any more, because reading already moved on to the next period. Waiting for one would stop the
+    // media clock and keep the renderer from ever reporting its end, which blocks gapless
+    // transitions: end the stream here instead.
+    inputStreamEnded = true;
+    processEndOfStream();
+    return;
+  }
+
+  if (isStreamFinal()) {
+    // A boundary stream can stall before its end: the sink has data but stops advancing (underrun),
+    // so neither the media clock nor the EOS sample ever arrives. Ending the stream after a short
+    // stall is what lets the period transition finish instead of waiting forever.
+    const int64_t nowMs = SystemClock::CurrentTimeMillis();
+    if (lastRenderPositionUs == Definitions::kTimeUnset || positionUs != lastRenderPositionUs) {
+      lastRenderPositionUs = positionUs;
+      lastRenderAdvanceMs = nowMs;
+    } else if (inputStreamEnded == false && nowMs - lastRenderAdvanceMs > 500) {
+      MINILOG_INFO("the audio stream stalled at {}us before its end, ending it", positionUs);
+      inputStreamEnded = true;
+      processEndOfStream();
+      return;
+    }
+  }
 
   // Try and read a format if we don't have one already.
   if (inputFormat == nullptr) {
@@ -172,7 +292,14 @@ bool DecodeAudioRenderer::isReady() {
 }
 
 bool DecodeAudioRenderer::isEnded() {
-  return outputStreamEnded && audioSink->isEnded();
+  // The platform sink is not required to implement an explicit "ended" state: once the input stream
+  // ended and the sink holds no pending data, everything has been played and the renderer is done.
+  // A boundary stream additionally ends without waiting for the sink, because a stalled sink (the
+  // clock that drives the transition) would otherwise keep the renderer alive forever.
+  if (!outputStreamEnded) {
+    return false;
+  }
+  return isStreamFinal() || audioSink->isEnded() || !audioSink->hasPendingData();
 }
 
 MediaClock* DecodeAudioRenderer::getMediaClock() {
@@ -205,6 +332,11 @@ void DecodeAudioRenderer::setVolume(float volume) {
 void DecodeAudioRenderer::setEqualizerBandGains(std::vector<float> gainsDb) {
   equalizerGainsDb = std::move(gainsDb);
   reconfigureEqualizer();
+}
+
+void DecodeAudioRenderer::setBalance(const float balance) {
+  mBalance.store(std::clamp(balance, -1.0f, 1.0f), std::memory_order_relaxed);
+  MINILOG_DEBUG("audio balance set to {:.2f}", mBalance.load(std::memory_order_relaxed));
 }
 
 void DecodeAudioRenderer::reconfigureEqualizer() {
@@ -296,6 +428,15 @@ void DecodeAudioRenderer::onDisabled() {
 
 void DecodeAudioRenderer::onReset() {
   audioSink->release();
+  // A renderer that ended a boundary stream is reused for the next period: without clearing the
+  // stream state its render() would keep calling playToEndOfStream() and the new period would never
+  // produce audio, which froze the media clock after a gapless transition.
+  inputStreamEnded = false;
+  outputStreamEnded = false;
+  inputBuffer = nullptr;
+  outputBuffer = nullptr;
+  outputBufferOffset = 0;
+  lastRenderPositionUs = Definitions::kTimeUnset;
   MINILOG_DEBUG("onReset");
 }
 
@@ -355,16 +496,19 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
         outputRate = inputRate;
       }
     }
+    // The sink is opened in exclusive mode on the default device, which is stereo on most PCs. Fold
+    // a multichannel decoder output down to stereo here; six channels would not open on that device.
+    const uint32_t sinkChannels = outputChannels > 2 ? 2u : outputChannels;
     auto format =
       AudioFormat::InitWithCommonFormat(outputSampleFormat,
         outputRate,
-        outputChannels,
+        sinkChannels,
         true);
     audioSink->configure(format.value());
     audioSink->flush();
     // The equalizer works on the decoder output, so it is (re)built whenever that format is known.
     sinkSampleRate = static_cast<int>(outputRate);
-    sinkChannelCount = outputChannels;
+    sinkChannelCount = sinkChannels;
     sinkSampleFormat = outputSampleFormat;
     reconfigureEqualizer();
     audioTrackNeedsConfigure = false;
@@ -391,6 +535,16 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     if (resampler->resample(outputBuffer, converted)) {
       outputBuffer->release();
       outputBuffer = std::move(converted);
+      outputBufferOffset = 0;
+    }
+  }
+
+  // The sink was configured for stereo (see the configure block), so a 5.1/7.1 frame is folded
+  // before it is chunked and written; each chunk then has two channels.
+  if (sinkChannelCount == 2 && outputBuffer->getConfiguration().channelCount > 2) {
+    if (auto mixed = downmixToStereo(outputBuffer); mixed != nullptr) {
+      outputBuffer->release();
+      outputBuffer = std::move(mixed);
       outputBufferOffset = 0;
     }
   }
@@ -514,6 +668,40 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     equalizer->process(equalizerScratch.data(), chunkBytes);
     chunk = equalizerScratch.data();
   }
+  const float balance = mBalance.load(std::memory_order_relaxed);
+  if (balance != 0.0f && outputConfig.channelCount == 2) {
+    // A balance of -1 keeps the left channel and silences the right one, and the other way around;
+    // hard panning is the useful end point of the slider, so each side uses a linear taper.
+    const float leftGain = balance <= 0.0f ? 1.0f : 1.0f - balance;
+    const float rightGain = balance >= 0.0f ? 1.0f : 1.0f + balance;
+    if (chunk != equalizerScratch.data()) {
+      if (!audioSink->hasCapacityForNextBuffer()) {
+        ++sinkBackpressureCount;
+        return false;
+      }
+      equalizerScratch.assign(chunk, chunk + chunkBytes);
+      chunk = equalizerScratch.data();
+    }
+    const size_t bytesPerSample = MediaUtils::getBytesPerFrame(outputConfig.sampleFormat, 1);
+    const size_t frameBytes = bytesPerSample * 2;
+    uint8_t* samples = equalizerScratch.data();
+    for (size_t offset = 0; offset + frameBytes <= chunkBytes; offset += frameBytes) {
+      for (int channel = 0; channel < 2; ++channel) {
+        const float gain = channel == 0 ? leftGain : rightGain;
+        uint8_t* sample = samples + offset + static_cast<size_t>(channel) * bytesPerSample;
+        if (outputConfig.sampleFormat == AudioSampleFormat::kFloat) {
+          *reinterpret_cast<float*>(sample) *= gain;
+        } else if (outputConfig.sampleFormat == AudioSampleFormat::kInt16) {
+          const float value = static_cast<float>(*reinterpret_cast<int16_t*>(sample)) * gain;
+          *reinterpret_cast<int16_t*>(sample) = static_cast<int16_t>(std::clamp(value, -32768.0f, 32767.0f));
+        } else if (outputConfig.sampleFormat == AudioSampleFormat::kInt32) {
+          const double value = static_cast<double>(*reinterpret_cast<int32_t*>(sample)) * gain;
+          *reinterpret_cast<int32_t*>(sample) = static_cast<int32_t>(std::clamp<double>(
+            value, -2147483648.0, 2147483647.0));
+        }
+      }
+    }
+  }
   if (!audioSink->handleBuffer(chunk, chunkBytes, sinkTimeUs)) {
     // The sink has no room (or is not configured yet); the same chunk is retried on the next call.
     ++sinkBackpressureCount;
@@ -635,25 +823,39 @@ void DecodeAudioRenderer::createDecoder(const std::shared_ptr<MediaFormat>& form
   if (format->getMaxInputSize() == MediaFormat::NO_VALUE) {
     format->setMaxInputSize(DEFAULT_INPUT_BUFFER_SIZE);
   }
-  auto builtinFactory = CreateBuiltinAudioCodecFactory();
   const AudioFormatType codecType = MediaUtils::convertToAudioFormatType(format->getMimeType());
-  if (builtinFactory->isSupportedCodec(codecType, true)) {
-    decoder = builtinFactory->createDecoder(format->getMimeType(), false);
+  // A factory may claim a codec and still fail to negotiate an output format (the Windows Media
+  // Foundation AC-3 decoder does exactly that for 5.1 audio). Treating configure() failure as
+  // "unsupported" is what lets the FFmpeg decoder take over instead of interrupting playback.
+  const auto tryFactory = [this, &format, codecType](AudioCodecFactory& factory)
+          -> std::unique_ptr<AudioDecoder> {
+    if (!factory.isSupportedCodec(codecType, true)) {
+      return nullptr;
+    }
+    auto candidate = factory.createDecoder(format->getMimeType(), false);
+    if (candidate == nullptr) {
+      return nullptr;
+    }
+    candidate->setOutputStartTimeUs(getLastResetPositionUs());
+    if (!candidate->configure(format)) {
+      MINILOG_WARN("the {} audio decoder could not be configured; trying the next one", format->getMimeType());
+      candidate->release();
+      return nullptr;
+    }
+    candidate->start();
+    return candidate;
+  };
+  {
+    const auto builtinFactory = CreateBuiltinAudioCodecFactory();
+    decoder = tryFactory(*builtinFactory);
   }
 #if defined(CORAL_SUPPORTS_FFMPEG)
   // Linux has no platform audio decoder; the FFmpeg software decoder is the playback decoder there.
   if (decoder == nullptr) {
     FfmpegAudioCodecFactory ffmpegFactory;
-    if (ffmpegFactory.isSupportedCodec(codecType, true)) {
-      decoder = ffmpegFactory.createDecoder(format->getMimeType(), false);
-    }
+    decoder = tryFactory(ffmpegFactory);
   }
 #endif
-  if (decoder != nullptr) {
-    decoder->setOutputStartTimeUs(getLastResetPositionUs());
-    decoder->configure(format);
-    decoder->start();
-  }
   TraceUtil::endSection();
 }
 
