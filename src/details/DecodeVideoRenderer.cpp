@@ -140,9 +140,19 @@ void DecodeVideoRenderer::render(int64_t positionUs, int64_t elapsedRealtimeUs) 
 
   if (mVideoDecoder != nullptr) {
     TraceUtil::beginSection("drainAndFeed");
-    while (drainOutputBuffer(positionUs, elapsedRealtimeUs)) {
+    const int64_t renderStartTimeMs = SystemClock::CurrentTimeMillis();
+    // A source can report a format without handing out a sample (HLS re-reports its track format for
+    // every segment). feedInputBuffer() returns true for a format, so an unbounded loop spins there
+    // forever and the playback thread never returns to its message looper: the stop message then
+    // timed out and the player was abandoned. Bound the work of one render pass like ExoPlayer's
+    // render time limit (10 ms).
+    constexpr int64_t kRenderTimeLimitMs = 10;
+    const auto withinBudget = [renderStartTimeMs] {
+      return SystemClock::CurrentTimeMillis() - renderStartTimeMs < kRenderTimeLimitMs;
+    };
+    while (drainOutputBuffer(positionUs, elapsedRealtimeUs) && withinBudget()) {
     }
-    while (feedInputBuffer()) {
+    while (feedInputBuffer() && withinBudget()) {
     }
     TraceUtil::endSection();
     // A hardware decoder only reports its accelerator after the first frame it decoded: a device
@@ -360,11 +370,18 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
     MINILOG_WARN("A format read carried no format; it is ignored");
     return;
   }
-  mWaitingForFirstSampleInFormat = true;
   const bool drmSessionChanged = mDrmSession != formatHolder.drmSession;
   auto oldFormat = std::move(mInputFormat);
   mInputFormat = formatHolder.format;
   mDrmSession = formatHolder.drmSession;
+  if (mVideoDecoder != nullptr && oldFormat != nullptr && canKeepCodec(oldFormat, mInputFormat) &&
+      VideoColorInfo::fromMediaColorInfo(oldFormat->getColorInfo()) ==
+      VideoColorInfo::fromMediaColorInfo(mInputFormat->getColorInfo())) {
+    // An HLS segment re-reports the same track format for every sample. Nothing about the decoder,
+    // the frame sink or the colour description changed, so do not republish it: the repeated colour
+    // events used to flood the playback message queue and delay the stop message past its timeout.
+    return;
+  }
   if (mVideoEffectGraph != nullptr) {
     // The extractor reports the display rotation; applying it to the layout keeps a portrait clip
     // upright even when its coded dimensions are landscape.
@@ -378,8 +395,11 @@ void DecodeVideoRenderer::onInputFormatChanged(FormatHolder& formatHolder) {
     mFrameSink->setInputFormat(mInputFormat);
   }
   if (mVideoDecoder == nullptr) {
+    mWaitingForFirstSampleInFormat = true;
     maybeInitDecoder();
   } else if (drmSessionChanged || !canKeepCodec(oldFormat, mInputFormat)) {
+    // The codec configuration really changed: the samples that follow need the new format.
+    mWaitingForFirstSampleInFormat = true;
     if (mDecoderReceivedBuffers) {
       // Signal end of stream and wait for any final output buffers before
       // re-initialization.

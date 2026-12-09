@@ -317,9 +317,25 @@ private:
    * @param newFormat The new format.
    * @return Whether the existing decoder can be kept.
    */
+  /**
+   * Whether the existing decoder can keep decoding when @p oldFormat is replaced by @p newFormat.
+   *
+   * An HLS segment re-reports the stream format for every sample; releasing and recreating the
+   * decoder for each report dropped frames and made the playback thread so busy that it missed its
+   * stop message. A new decoder is only required when the codec configuration itself changes (mime,
+   * coded size, rotation or codec-specific data), which is also what an adaptive rendition switch
+   * changes.
+   */
   virtual bool canKeepCodec(const std::shared_ptr<MediaFormat>& oldFormat,
     const std::shared_ptr<MediaFormat>& newFormat) {
-    return false;
+    if (oldFormat == nullptr || newFormat == nullptr) return false;
+    if (oldFormat.get() == newFormat.get()) return true;
+    return oldFormat->getMimeType() == newFormat->getMimeType() &&
+           oldFormat->getVideoCodecType() == newFormat->getVideoCodecType() &&
+           oldFormat->getWidth() == newFormat->getWidth() &&
+           oldFormat->getHeight() == newFormat->getHeight() &&
+           oldFormat->getRotation() == newFormat->getRotation() &&
+           oldFormat->csdList() == newFormat->csdList();
   }
 
   void maybeInitDecoder();

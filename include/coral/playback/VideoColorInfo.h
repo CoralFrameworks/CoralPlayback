@@ -69,6 +69,8 @@ struct HdrStaticMetadata {
 
   /** The raw CTA-861.3 payload; empty when the container carried none. */
   std::vector<uint8_t> raw;
+
+  bool operator==(const HdrStaticMetadata&) const = default;
 };
 
 /**
@@ -85,6 +87,8 @@ struct VideoColorInfo {
   VideoColorMatrix matrix = VideoColorMatrix::Unknown;
   VideoColorRange range = VideoColorRange::Unknown;
   HdrStaticMetadata hdrStatic;
+
+  bool operator==(const VideoColorInfo&) const = default;
 
   /** @return true for PQ or HLG content. */
   [[nodiscard]] bool isHdr() const noexcept {
