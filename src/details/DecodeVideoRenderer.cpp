@@ -145,6 +145,20 @@ void DecodeVideoRenderer::render(int64_t positionUs, int64_t elapsedRealtimeUs) 
     while (feedInputBuffer()) {
     }
     TraceUtil::endSection();
+    // A hardware decoder only reports its accelerator after the first frame it decoded: a device
+    // that was opened can still hand the stream back to software for an unsupported profile. The
+    // statistics panel and the shell read the published name/flag, so keep them current while the
+    // decoder runs instead of freezing the state seen at construction.
+    const char* decoderName = mVideoDecoder->getName();
+    const bool hardware = mVideoDecoder->isHardwareAccelerated();
+    bool changed = hardware != mDecoderHardware.load(std::memory_order_relaxed);
+    if (!changed) {
+      const std::lock_guard<std::mutex> lock(mDecoderInfoMutex);
+      changed = mDecoderName != (decoderName != nullptr ? decoderName : "");
+    }
+    if (changed) {
+      publishDecoderInfo();
+    }
   }
 }
 
