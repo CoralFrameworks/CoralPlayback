@@ -182,6 +182,10 @@ public:
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
 
+  void setLoudnessNormalizationEnabled(bool enabled) override;
+
+  [[nodiscard]] bool isLoudnessNormalizationEnabled() const override;
+
   void setAudioBalance(float balance) override;
 
   [[nodiscard]] float getAudioBalance() const override;

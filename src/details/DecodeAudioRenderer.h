@@ -38,6 +38,8 @@
 
 namespace coral {
 
+class LoudnessNormalizer;
+
 /**
  * The implementation of the Renderer for decoding and rendering audio
  */
@@ -94,6 +96,18 @@ public:
   /** Sets the stereo balance (-1 left only … +1 right only), applied before the sink. */
   void setBalance(float balance);
 
+  /**
+   * Enables EBU R128 loudness normalisation (target -16 LUFS) on the PCM written to the sink.
+   *
+   * <p>The measurement runs on the decoded, equalised stream and the gain is applied before the
+   * sink, so the media clock and the volume control are unaffected. Must be called on the playback
+   * thread, like the equalizer.
+   */
+  void setLoudnessNormalizationEnabled(bool enabled);
+  [[nodiscard]] bool isLoudnessNormalizationEnabled() const noexcept {
+    return loudnessNormalizationEnabled;
+  }
+
   /** Returns a snapshot of this renderer's decoder and sink counters. */
   [[nodiscard]] AudioRendererStats getRenderStats() const;
 
@@ -137,6 +151,9 @@ private:
    * configured yet keeps the gains and builds the filter later.
    */
   void reconfigureEqualizer();
+
+  /** Creates or reconfigures the loudness normaliser for the sink format. */
+  void reconfigureLoudnessNormalization();
 
   bool feedInputBuffer();
 
@@ -202,6 +219,11 @@ private:
 
   /** The equalizer that runs before the sink, and the gains it was configured with. */
   std::unique_ptr<BiquadEqualizer> equalizer;
+
+  /** EBU R128 normaliser that runs after the equalizer and before the balance. */
+  std::unique_ptr<LoudnessNormalizer> loudnessNormalizer;
+  bool loudnessNormalizationEnabled = false;
+  int64_t lastLoudnessLogMs = 0;
   std::vector<float> equalizerGainsDb;
   /** Stereo balance: -1 left only, 0 centred, +1 right only. */
   std::atomic<float> mBalance{ 0.0f };

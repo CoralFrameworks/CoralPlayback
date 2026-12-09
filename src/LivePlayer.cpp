@@ -220,6 +220,14 @@ std::vector<float> LivePlayer::getAudioEqualizerBandGains() const {
   return mImpl->getAudioEqualizerBandGains();
 }
 
+void LivePlayer::setLoudnessNormalizationEnabled(const bool enabled) {
+  mImpl->setLoudnessNormalizationEnabled(enabled);
+}
+
+bool LivePlayer::isLoudnessNormalizationEnabled() const {
+  return mImpl->isLoudnessNormalizationEnabled();
+}
+
 void LivePlayer::setAudioBalance(const float balance) {
   mImpl->setAudioBalance(balance);
 }

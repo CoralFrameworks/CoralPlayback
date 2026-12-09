@@ -753,10 +753,32 @@ std::vector<float> AvLivePlayer::getAudioEqualizerBandGains() const {
   return audioEqualizerGains;
 }
 
+void AvLivePlayer::setLoudnessNormalizationEnabled(const bool enabled) {
+  {
+    const Lock lock(outputLock);
+    loudnessNormalizationEnabled = enabled;
+  }
+  msgHandler->sendMessage(Message::obtain(msgHandler, MSG_SET_LOUDNESS_NORMALIZATION,
+    enabled ? 1 : 0, 0));
+}
+
+bool AvLivePlayer::isLoudnessNormalizationEnabled() const {
+  const Lock lock(outputLock);
+  return loudnessNormalizationEnabled;
+}
+
 void AvLivePlayer::applyAudioEqualizer(const std::vector<float>& gainsDb) {
   for (const auto& renderer: renderers) {
     if (auto audio = std::dynamic_pointer_cast<DecodeAudioRenderer>(renderer); audio != nullptr) {
       audio->setEqualizerBandGains(gainsDb);
+    }
+  }
+}
+
+void AvLivePlayer::applyLoudnessNormalization(const bool enabled) {
+  for (const auto& renderer: renderers) {
+    if (auto audio = std::dynamic_pointer_cast<DecodeAudioRenderer>(renderer); audio != nullptr) {
+      audio->setLoudnessNormalizationEnabled(enabled);
     }
   }
 }
@@ -1462,6 +1484,10 @@ bool AvLivePlayer::handleMessage(Message* msg) {
     }
     case MSG_SET_AUDIO_EQUALIZER: {
       applyAudioEqualizer(UseMessageData<std::vector<float>>(msg->msgData));
+      break;
+    }
+    case MSG_SET_LOUDNESS_NORMALIZATION: {
+      applyLoudnessNormalization(msg->arg1 != 0);
       break;
     }
     case MSG_SET_VIDEO_CROP: {

@@ -16,6 +16,8 @@
 
 #include "DecodeAudioRenderer.h"
 
+#include "LoudnessNormalizer.h"
+
 #include "TraceUtil.h"
 
 #include <coral/audio/AudioTypes.h>
@@ -339,6 +341,37 @@ void DecodeAudioRenderer::setBalance(const float balance) {
   MINILOG_DEBUG("audio balance set to {:.2f}", mBalance.load(std::memory_order_relaxed));
 }
 
+void DecodeAudioRenderer::setLoudnessNormalizationEnabled(const bool enabled) {
+  loudnessNormalizationEnabled = enabled;
+  if (enabled) {
+    reconfigureLoudnessNormalization();
+  } else {
+    loudnessNormalizer.reset();
+  }
+  MINILOG_INFO("audio loudness normalization {}", enabled ? "enabled" : "disabled");
+}
+
+void DecodeAudioRenderer::reconfigureLoudnessNormalization() {
+  if (!loudnessNormalizationEnabled) {
+    return;
+  }
+  if (sinkSampleRate <= 0 || sinkChannelCount <= 0 ||
+      sinkSampleFormat == AudioSampleFormat::kInvalid) {
+    return;
+  }
+  if (lastLoudnessLogMs == 0) {
+    lastLoudnessLogMs = SystemClock::CurrentTimeMillis();
+  }
+  if (loudnessNormalizer == nullptr) {
+    loudnessNormalizer = std::make_unique<LoudnessNormalizer>();
+  }
+  loudnessNormalizer->configure(sinkSampleRate, sinkChannelCount, sinkSampleFormat);
+  loudnessNormalizer->setEnabled(true);
+  MINILOG_INFO("audio loudness normalization configured: rate={} channels={} format={} target={:.1f}",
+    sinkSampleRate, sinkChannelCount, static_cast<int>(sinkSampleFormat),
+    static_cast<double>(loudnessNormalizer->targetLufs()));
+}
+
 void DecodeAudioRenderer::reconfigureEqualizer() {
   if (sinkSampleRate <= 0 || sinkChannelCount <= 0 ||
       sinkSampleFormat == AudioSampleFormat::kInvalid) {
@@ -437,6 +470,9 @@ void DecodeAudioRenderer::onReset() {
   outputBuffer = nullptr;
   outputBufferOffset = 0;
   lastRenderPositionUs = Definitions::kTimeUnset;
+  if (loudnessNormalizer != nullptr) {
+    loudnessNormalizer->reset();
+  }
   MINILOG_DEBUG("onReset");
 }
 
@@ -511,6 +547,7 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     sinkChannelCount = sinkChannels;
     sinkSampleFormat = outputSampleFormat;
     reconfigureEqualizer();
+    reconfigureLoudnessNormalization();
     audioTrackNeedsConfigure = false;
   }
 
@@ -667,6 +704,36 @@ bool DecodeAudioRenderer::drainOutputBuffer() {
     std::memcpy(equalizerScratch.data(), chunk, chunkBytes);
     equalizer->process(equalizerScratch.data(), chunkBytes);
     chunk = equalizerScratch.data();
+  }
+  if (loudnessNormalizationEnabled && loudnessNormalizer != nullptr &&
+      loudnessNormalizer->isConfigured() &&
+      (outputConfig.sampleFormat == AudioSampleFormat::kInt16 ||
+       outputConfig.sampleFormat == AudioSampleFormat::kFloat)) {
+    if (!audioSink->hasCapacityForNextBuffer()) {
+      ++sinkBackpressureCount;
+      return false;
+    }
+    if (chunk != equalizerScratch.data()) {
+      equalizerScratch.resize(chunkBytes);
+      std::memcpy(equalizerScratch.data(), chunk, chunkBytes);
+    }
+    chunk = equalizerScratch.data();
+    const size_t frames = chunkBytes / bytesPerFrame;
+    if (outputConfig.sampleFormat == AudioSampleFormat::kInt16) {
+      loudnessNormalizer->process(reinterpret_cast<int16_t*>(equalizerScratch.data()), frames);
+    } else {
+      loudnessNormalizer->process(reinterpret_cast<float*>(equalizerScratch.data()), frames);
+    }
+    const int64_t nowMs = SystemClock::CurrentTimeMillis();
+    if (nowMs - lastLoudnessLogMs >= 2000 &&
+        loudnessNormalizer->measuredSegments() >= 20) {
+      lastLoudnessLogMs = nowMs;
+      MINILOG_INFO("loudness: integrated={:.1f} LUFS gain={:+.1f} dB target={:.1f} segments={}",
+        static_cast<double>(loudnessNormalizer->integratedLufs()),
+        static_cast<double>(loudnessNormalizer->appliedGainDb()),
+        static_cast<double>(loudnessNormalizer->targetLufs()),
+        static_cast<unsigned long long>(loudnessNormalizer->measuredSegments()));
+    }
   }
   const float balance = mBalance.load(std::memory_order_relaxed);
   if (balance != 0.0f && outputConfig.channelCount == 2) {

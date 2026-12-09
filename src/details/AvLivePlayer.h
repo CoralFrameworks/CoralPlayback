@@ -133,6 +133,10 @@ public:
 
   [[nodiscard]] std::vector<float> getAudioEqualizerBandGains() const override;
 
+  void setLoudnessNormalizationEnabled(bool enabled) override;
+
+  [[nodiscard]] bool isLoudnessNormalizationEnabled() const override;
+
   void setAudioBalance(float balance) override;
 
   [[nodiscard]] float getAudioBalance() const override;
@@ -532,6 +536,9 @@ private:
 
   void applyAudioEqualizer(const std::vector<float>& gainsDb);
 
+  /** Applies the loudness-normalisation switch to every audio renderer. */
+  void applyLoudnessNormalization(bool enabled);
+
   /** Sends the stored balance to every audio renderer. */
   void applyAudioBalance();
 
@@ -882,6 +889,7 @@ private:
 
   /** The requested equalizer gains; guarded because the application reads them back. */
   std::vector<float> audioEqualizerGains;
+  bool loudnessNormalizationEnabled = false;
 
   /** Stereo balance: -1 left only, 0 centred, +1 right only. */
   std::atomic<float> audioBalance{ 0.0f };
@@ -995,6 +1003,7 @@ private:
   static constexpr int MSG_SET_SHUFFLE_MODE = 36;
   static constexpr int MSG_SET_VIDEO_COLOR_ADJUSTMENTS = 37;
   static constexpr int MSG_SET_AUDIO_EQUALIZER = 38;
+  static constexpr int MSG_SET_LOUDNESS_NORMALIZATION = 42;
   static constexpr int MSG_SET_VIDEO_CROP = 39;
   static constexpr int MSG_SET_VIDEO_ROTATION = 40;
   static constexpr int MSG_SET_AUDIO_BALANCE = 41;

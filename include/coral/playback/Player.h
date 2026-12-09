@@ -298,6 +298,22 @@ public:
   }
 
   /**
+   * Enables EBU R128 loudness normalisation (target -16 LUFS).
+   *
+   * <p>The player measures the decoded stream with K-weighting and applies a slowly adapting gain
+   * before the audio sink, so quiet films become audible without clipping loud ones. The setting is
+   * independent of the volume and the equalizer.
+   */
+  virtual void setLoudnessNormalizationEnabled(bool enabled) {
+    static_cast<void>(enabled);
+  }
+
+  /** Returns whether loudness normalisation was requested. */
+  [[nodiscard]] virtual bool isLoudnessNormalizationEnabled() const {
+    return false;
+  }
+
+  /**
    * Balances the two stereo channels.
    *
    * @param balance `-1` keeps only the left channel, `0` is centred, `+1` keeps only the right one.
