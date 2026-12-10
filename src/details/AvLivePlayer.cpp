@@ -2614,7 +2614,12 @@ int64_t AvLivePlayer::seekToPeriodPositionInternal(const MediaPeriodId& periodId
 
   // Disable all renderers if the period being played is changing, if the seek results in negative
   // renderer timestamps, or if forced.
-  if (forceDisableRenderers ||
+  // A backward seek inside the same period must reset the renderers' sample streams too. The
+  // in-buffer seek path marks a discontinuity but keeps the renderers enabled, and an A-B wrap to A
+  // then left them reading the old queue position: the loader restarted, no sample reached the
+  // renderer, and the player sat in BUFFERING until the 20 s watchdog.
+  const bool backwardSeek = periodPositionUs < playbackInfo.positionUs;
+  if (forceDisableRenderers || backwardSeek ||
       oldPlayingPeriodHolder != newPlayingPeriodHolder ||
       (newPlayingPeriodHolder != nullptr &&
        newPlayingPeriodHolder->toRendererTime(periodPositionUs) < 0)) {
