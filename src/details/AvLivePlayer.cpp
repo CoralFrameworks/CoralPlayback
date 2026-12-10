@@ -165,8 +165,12 @@ AvLivePlayer::AvLivePlayer(const std::vector<std::shared_ptr<Renderer>>& rendere
     rendererPositionUs(0) {
   window = std::make_shared<Timeline::Window>();
   period = std::make_shared<Timeline::Period>();
+  // The second argument is the size of *one* allocation, not the target buffer. Passing the muxed
+  // target size here made every sample-queue allocation 144 MiB and each of the three tracks allocated
+  // its own block (432 MiB resident/swap). Allocate 64 KiB segments and let DefaultLoadControl set the
+  // aggregate target buffer size.
   auto allocator =
-    std::make_shared<DefaultAllocator>(true, DefaultLoadControl::DEFAULT_MUXED_BUFFER_SIZE);
+    std::make_shared<DefaultAllocator>(true, DefaultLoadControl::DEFAULT_BUFFER_SEGMENT_SIZE);
   loadControl = std::make_shared<DefaultLoadControl>(allocator);
   backBufferDurationUs = loadControl->getBackBufferDurationUs();
   retainBackBufferFromKeyframe = loadControl->retainBackBufferFromKeyframe();
