@@ -111,9 +111,9 @@ private:
      * out, because the caller walks the chain as it releases it.
      */
     std::shared_ptr<Node> getNext() override {
-      if (next == nullptr || next->allocation == nullptr) {
-        return nullptr;
-      }
+      // Return the link even when the next node has not been initialized yet. An uninitialized node
+      // can sit between written nodes after a discard/reset; stopping here made the allocator release
+      // only the head and leave the allocated tail unreachable.
       return next;
     }
   };
