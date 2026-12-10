@@ -182,12 +182,13 @@ void SampleDataQueue::advanceReadTo(const int64_t absolutePosition) {
 }
 
 void SampleDataQueue::clearAllocationNodes(const std::shared_ptr<AllocationNode>& fromNode) {
-  if (fromNode->allocation == nullptr) {
+  if (fromNode == nullptr) {
     return;
   }
-  // Bulk release allocations for performance (it's significantly faster when
-  // using DefaultAllocator because the allocator's lock only needs to be
-  // acquired and released once) [Internal: See b/29542039].
+  // Do not skip the release when the first node is uninitialized: its `next` chain can still own
+  // allocations (for example after a reset/discard left an empty head in front of written nodes).
+  // Returning early made that whole chain unreachable while the allocator still counted its bytes.
+  // Bulk release is still one allocator call, for the lock behaviour described below.
   mAllocator->release(fromNode);
   fromNode->clear();
 }
