@@ -39,12 +39,15 @@ namespace coral {
  */
 struct SampleExtrasHolder {
   int size;
-  int offset;
+  // Absolute byte position into the sample-data queue. A media file above 2 GiB crosses INT_MAX
+  // around 69 minutes; storing this in an int truncated the read position and made the queue copy
+  // from the wrong node forever (the playback thread appeared stuck in memcpy).
+  int64_t offset;
   std::shared_ptr<CryptoInfo> cryptoInfo;
 
   SampleExtrasHolder() : SampleExtrasHolder(0, 0) {}
 
-  explicit SampleExtrasHolder(int size, int offset) noexcept
+  explicit SampleExtrasHolder(int size, int64_t offset) noexcept
       : size(size),
         offset(offset) {}
 

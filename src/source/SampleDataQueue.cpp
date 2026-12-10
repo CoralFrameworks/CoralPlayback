@@ -144,7 +144,17 @@ void SampleDataQueue::readData(int64_t absolutePosition, uint8_t* target, const 
   advanceReadTo(absolutePosition);
   auto remaining = length;
   while (remaining > 0) {
-    const auto toCopy = std::min(remaining, static_cast<int>(readNode->endPosition - absolutePosition));
+    if (readNode == nullptr || readNode->allocation == nullptr) {
+      MINILOG_ERROR("sample read hit an empty node: position={} remaining={}", absolutePosition, remaining);
+      break;
+    }
+    const int64_t available = readNode->endPosition - absolutePosition;
+    if (available <= 0) {
+      MINILOG_ERROR("sample read has no progress: position={} nodeEnd={} remaining={}",
+          absolutePosition, readNode->endPosition, remaining);
+      break;
+    }
+    const auto toCopy = std::min(remaining, static_cast<int>(available));
     const auto src = readNode->allocation->data();
     const auto srcPos = readNode->translateOffset(absolutePosition);
     std::memcpy(target + (length - remaining), src + srcPos, toCopy);
@@ -163,7 +173,17 @@ void SampleDataQueue::readData(AVPacketBuffer* packetBuffer, int64_t absolutePos
   byteBuffer->position(0);
   auto remaining = length;
   while (remaining > 0) {
-    const auto toCopy = std::min(remaining, static_cast<int>(readNode->endPosition - absolutePosition));
+    if (readNode == nullptr || readNode->allocation == nullptr) {
+      MINILOG_ERROR("sample packet read hit an empty node: position={} remaining={}", absolutePosition, remaining);
+      break;
+    }
+    const int64_t available = readNode->endPosition - absolutePosition;
+    if (available <= 0) {
+      MINILOG_ERROR("sample packet read has no progress: position={} nodeEnd={} remaining={}",
+          absolutePosition, readNode->endPosition, remaining);
+      break;
+    }
+    const auto toCopy = std::min(remaining, static_cast<int>(available));
     const auto src = readNode->allocation->data();
     byteBuffer->put(src, readNode->translateOffset(absolutePosition), toCopy);
     remaining -= toCopy;
