@@ -37,6 +37,15 @@ struct AppleThumbnailProvider::State {
   }
 
   ~State() {
+    stopAndJoin();
+  }
+
+  /**
+   * Stops the worker and joins it. The worker holds a strong reference to this object while it runs,
+   * so `~State` only runs once the worker is done: the provider's destructor is what requests it.
+   * Safe from the worker itself; joining one's own thread throws, so the handle is detached there.
+   */
+  void stopAndJoin() {
     {
       const std::lock_guard<std::mutex> lock(mutex);
       stop = true;
@@ -45,8 +54,26 @@ struct AppleThumbnailProvider::State {
     }
     condition.notify_all();
     if (worker.joinable()) {
-      worker.join();
+      if (worker.get_id() == std::this_thread::get_id()) {
+        worker.detach();
+      } else {
+        worker.join();
+      }
     }
+  }
+
+  /**
+   * Asks the worker to exit without waiting for it, so a stuck image generator cannot block teardown;
+   * the worker's own reference keeps this object alive until `run` returns.
+   */
+  void requestStop() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      stop = true;
+      pending = nullptr;
+      ++generation;
+    }
+    condition.notify_all();
   }
 
   void run() {
@@ -206,7 +233,11 @@ std::shared_ptr<AppleThumbnailProvider> AppleThumbnailProvider::create(
       new AppleThumbnailProvider(std::move(url), maxWidth, maxHeight));
 }
 
-AppleThumbnailProvider::~AppleThumbnailProvider() = default;
+AppleThumbnailProvider::~AppleThumbnailProvider() {
+  if (mState != nullptr) {
+    mState->requestStop();
+  }
+}
 
 void AppleThumbnailProvider::requestThumbnail(const int64_t positionUs, Callback callback) {
   {

@@ -76,7 +76,20 @@ struct WindowsThumbnailProvider::State {
       : url(std::move(source)), maxWidth(w), maxHeight(h) {
   }
 
-  ~State() {
+  ~State() { stopAndJoin(); }
+
+  /**
+   * Stops the worker and joins it.
+   *
+   * <p>The worker holds a strong reference to this object for as long as it runs (which is what keeps
+   * the state alive while a callback is executing), so `~State` alone would never run while a worker
+   * exists: the explicit request below is what stops it, and the provider's destructor is what makes
+   * the request.
+   *
+   * <p>Safe to call from the worker itself: an in-flight thumbnail can be the last owner. Joining
+   * one's own thread throws, so the handle is detached there.
+   */
+  void stopAndJoin() {
     {
       const std::lock_guard<std::mutex> lock(mutex);
       stop = true;
@@ -85,65 +98,88 @@ struct WindowsThumbnailProvider::State {
     }
     condition.notify_all();
     if (worker.joinable()) {
-      worker.join();
+      if (worker.get_id() == std::this_thread::get_id()) {
+        worker.detach();
+      } else {
+        worker.join();
+      }
     }
+  }
+
+  /**
+   * Asks the worker to exit without waiting for it. The provider's destructor uses this so that a
+   * thumbnail decode stuck inside Media Foundation cannot block teardown; the worker's own reference
+   * keeps this object alive until `run` returns, and `~State` then reaps the handle.
+   */
+  void requestStop() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      stop = true;
+      pending = nullptr;
+      ++generation;
+    }
+    condition.notify_all();
   }
 
   void run() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool comInitialized = SUCCEEDED(com);
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET))) {
-      return;
-    }
-    const std::wstring wideUrl = utf8ToWide(url);
-    ComPtr<IMFSourceReader> reader;
-    ComPtr<IMFAttributes> attributes;
-    if (SUCCEEDED(MFCreateAttributes(&attributes, 2))) {
-      attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
-    }
-    if (wideUrl.empty() ||
-        FAILED(MFCreateSourceReaderFromURL(wideUrl.c_str(), attributes.Get(), &reader))) {
-      MFShutdown();
       if (comInitialized) {
         CoUninitialize();
       }
       return;
     }
-    reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
-    ComPtr<IMFMediaType> outputType;
-    if (SUCCEEDED(MFCreateMediaType(&outputType))) {
-      outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-      outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-      reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, outputType.Get());
-    }
+    // Every Media Foundation object has to be released *before* MFShutdown: shutting the platform
+    // down while the source reader (and its hardware decode surfaces) is still alive crashes inside
+    // the runtime. The scope below enforces that order now that the worker stops at the end of a
+    // session instead of leaking.
+    {
+      const std::wstring wideUrl = utf8ToWide(url);
+      ComPtr<IMFSourceReader> reader;
+      ComPtr<IMFAttributes> attributes;
+      if (SUCCEEDED(MFCreateAttributes(&attributes, 2))) {
+        attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+      }
+      if (!wideUrl.empty() &&
+          SUCCEEDED(MFCreateSourceReaderFromURL(wideUrl.c_str(), attributes.Get(), &reader))) {
+        reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+        ComPtr<IMFMediaType> outputType;
+        if (SUCCEEDED(MFCreateMediaType(&outputType))) {
+          outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+          outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+          reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, outputType.Get());
+        }
 
-    while (true) {
-      int64_t positionUs = 0;
-      Callback callback;
-      uint64_t requestGeneration = 0;
-      {
-        std::unique_lock<std::mutex> lock(mutex);
-        condition.wait(lock, [this] { return stop || pending != nullptr; });
-        if (stop) {
-          break;
+        while (true) {
+          int64_t positionUs = 0;
+          Callback callback;
+          uint64_t requestGeneration = 0;
+          {
+            std::unique_lock<std::mutex> lock(mutex);
+            condition.wait(lock, [this] { return stop || pending != nullptr; });
+            if (stop) {
+              break;
+            }
+            positionUs = pendingPositionUs;
+            callback = std::move(pending);
+            pending = nullptr;
+            requestGeneration = generation;
+          }
+          if (!callback) {
+            continue;
+          }
+          auto thumbnail = generate(reader.Get(), positionUs);
+          {
+            const std::lock_guard<std::mutex> lock(mutex);
+            if (stop || requestGeneration != generation) {
+              continue;
+            }
+          }
+          callback(std::move(thumbnail));
         }
-        positionUs = pendingPositionUs;
-        callback = std::move(pending);
-        pending = nullptr;
-        requestGeneration = generation;
       }
-      if (!callback) {
-        continue;
-      }
-      auto thumbnail = generate(reader.Get(), positionUs);
-      {
-        const std::lock_guard<std::mutex> lock(mutex);
-        if (stop || requestGeneration != generation) {
-          continue;
-        }
-      }
-      callback(std::move(thumbnail));
     }
 
     MFShutdown();
@@ -278,7 +314,11 @@ std::shared_ptr<WindowsThumbnailProvider> WindowsThumbnailProvider::create(
       new WindowsThumbnailProvider(std::move(url), maxWidth, maxHeight));
 }
 
-WindowsThumbnailProvider::~WindowsThumbnailProvider() = default;
+WindowsThumbnailProvider::~WindowsThumbnailProvider() {
+  if (mState != nullptr) {
+    mState->requestStop();
+  }
+}
 
 void WindowsThumbnailProvider::requestThumbnail(const int64_t positionUs, Callback callback) {
   {

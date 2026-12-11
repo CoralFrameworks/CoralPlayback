@@ -63,6 +63,17 @@ struct FfmpegThumbnailProvider::State {
   }
 
   ~State() {
+    stopAndJoin();
+    close();
+  }
+
+  /**
+   * Stops the worker and joins it. The worker holds a strong reference to this object while it runs,
+   * so `~State` only runs once the worker is done: the provider's destructor is what requests it.
+   * Safe from the worker itself (a callback can be the last owner); joining one's own thread throws,
+   * so the handle is detached there.
+   */
+  void stopAndJoin() {
     {
       const std::lock_guard<std::mutex> lock(mutex);
       stop = true;
@@ -71,9 +82,26 @@ struct FfmpegThumbnailProvider::State {
     }
     condition.notify_all();
     if (worker.joinable()) {
-      worker.join();
+      if (worker.get_id() == std::this_thread::get_id()) {
+        worker.detach();
+      } else {
+        worker.join();
+      }
     }
-    close();
+  }
+
+  /**
+   * Asks the worker to exit without waiting for it, so a decode stuck inside FFmpeg cannot block
+   * teardown; the worker's own reference keeps this object alive until `run` returns.
+   */
+  void requestStop() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      stop = true;
+      pending = nullptr;
+      ++generation;
+    }
+    condition.notify_all();
   }
 
   void run() {
@@ -326,7 +354,11 @@ std::shared_ptr<FfmpegThumbnailProvider> FfmpegThumbnailProvider::create(
 
 bool FfmpegThumbnailProvider::isAvailable() noexcept { return true; }
 
-FfmpegThumbnailProvider::~FfmpegThumbnailProvider() = default;
+FfmpegThumbnailProvider::~FfmpegThumbnailProvider() {
+  if (mState != nullptr) {
+    mState->requestStop();
+  }
+}
 
 void FfmpegThumbnailProvider::requestThumbnail(const int64_t positionUs, Callback callback) {
   {
