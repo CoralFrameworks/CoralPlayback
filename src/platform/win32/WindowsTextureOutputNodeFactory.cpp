@@ -30,6 +30,13 @@ std::shared_ptr<EffectOutputNode> WindowsTextureOutputNodeFactory::create(
   if (textureSurface == nullptr || !textureSurface->isValid()) {
     return nullptr;
   }
+  // The surface keeps the node it was given, and the bridge keeps the surface across opens of the
+  // same geometry: reusing the node keeps its ring of shared textures too. Creating a new node per
+  // open left three shared keyed-mutex textures to DXGI every time (it does not reclaim the section
+  // of a removed one), which grew the process by several MiB per open.
+  if (const auto existing = textureSurface->outputNode()) {
+    return existing;
+  }
   auto node = WindowsD3D11EncoderOutputNode::create(
       textureSurface->device(), textureSurface->width(), textureSurface->height());
   if (node == nullptr) {
