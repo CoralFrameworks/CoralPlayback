@@ -30,6 +30,8 @@
 #include <coral/media/Utilities.h>
 #include <minilog/log.h>
 
+#include <cstring>
+
 namespace coral {
 
 DecodeVideoRenderer::DecodeVideoRenderer()
@@ -315,20 +317,24 @@ void DecodeVideoRenderer::flushDecoder() {
   } else {
     mInputBuffer.reset();
     mOutputBuffer.reset();
-#if defined(__APPLE__)
-    // Darwin's flush recreates the VT session from the existing format (clearing reference frames)
-    // without rebuilding the decoder or re-reading the media header.
-    if (mVideoDecoder != nullptr) {
+    // Only the Darwin decoder has a flush that is safe while its decode session is live: it
+    // recreates the VT session from the existing format without rebuilding the decoder. The same
+    // build can still be using the ffcodec decoder on Apple -- the software decoder or a fallback
+    // that replaced the platform decoder -- and its flush races with the decode thread and can
+    // touch buffers the thread has already released (the crash is inside
+    // SimpleDecoder::releaseInputBufferInternal). Recreate the decoder for those, as every
+    // non-Apple renderer does.
+    const char* decoderName = mVideoDecoder != nullptr ? mVideoDecoder->getName() : nullptr;
+    const bool canFlushInPlace = decoderName != nullptr &&
+                                 std::strcmp(decoderName, "DarwinVideoDecoder") == 0;
+    if (canFlushInPlace) {
       mVideoDecoder->flush();
       mVideoDecoder->start();
+    } else {
+      // Release and reinitialize synchronously, leaving the renderer with the same clean state.
+      releaseDecoder();
+      maybeInitDecoder();
     }
-#else
-    // Recreate the decoder instead of calling its flush(): the ffcodec decoder flush races with
-    // the decode thread and can touch buffers that it has already released. Releasing and
-    // re-initializing is synchronous and leaves the renderer with the same clean state.
-    releaseDecoder();
-    maybeInitDecoder();
-#endif
     mDecoderReceivedBuffers = false;
   }
 }

@@ -296,11 +296,16 @@ void AppleVideoFrameSink::setEngineBackend(const EffectBackend backend) {
 }
 
 PixelFormat AppleVideoFrameSink::processFormat() const {
-  // Ask VideoToolbox for display-referred BGRA. That is the conversion AVFoundation itself uses for
-  // a frame grab (and what the CPU frame sink path receives as SDR-looking pixels); keeping the
-  // custom HLG/PQ shader out of this path avoids the oversaturated reds/greens it produced on HDR10
-  // displays. BGRA is one plane, so the Metal IOSurface import is still zero-copy.
-  return PixelFormat::kFormatBGRA;
+  // Let the effect input convert the decoder's native NV12/P010 planes on Metal. Asking the decoder
+  // for BGRA bypasses that path: VideoToolbox does the YUV-to-RGB conversion but no HDR-to-SDR tone
+  // mapping, so an HLG/BT.2020 frame is handed to the graph as already-SDR sRGB and looks washed
+  // out on an SDR display. The decoder selects P010 itself for an HDR stream when the request is
+  // NV12, and the input's conversion then applies the transfer, BT.2020-to-BT.709 matrix and tone
+  // mapper the graph is configured for. OpenGL/ES cannot import the bi-planar surface and keeps
+  // the decoder's BGRA conversion.
+  return mState != nullptr && mState->backend == EffectBackend::Metal
+           ? PixelFormat::kFormatNV12
+           : PixelFormat::kFormatBGRA;
 }
 
 void AppleVideoFrameSink::setDecodedFrameCallback(
@@ -400,9 +405,17 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
       frame->release();
       return false;
     }
-    const PixelBufferView view = makeView(surface, width, height, positionUs, color,
-                                          retainPixelBuffer(source), EffectPixelFormat::YUV420,
-                                          p010);
+    PixelBufferView view = makeView(surface, width, height, positionUs, color,
+                                    retainPixelBuffer(source), EffectPixelFormat::YUV420,
+                                    p010);
+    // The shader has to know the range of the samples in the decoder's surface, not the range the
+    // container declares for the source. DarwinVideoDecoder creates its hardware surfaces as
+    // `...420YpCbCr...VideoRange`, so a full-range HLG source still arrives limited-range here. Using
+    // the container's `full` flag made the conversion skip the 64..940 expansion and expand the
+    // chroma by 896 instead of 512, which shifted saturation and contrast on an SDR display.
+    const OSType surfaceFormat = CVPixelBufferGetPixelFormatType(source);
+    view.fullRange = surfaceFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+                     surfaceFormat == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
     if (mState->input->submit(view) != EffectResult::Success) {
       // The token releases the surface; the conversion ring has no frame left to fall back on, so
       // this failure is reported as a drop.
