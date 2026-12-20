@@ -54,22 +54,18 @@ using namespace std::chrono_literals;
 /** Records the frames the renderer decided to present. */
 class ScrubFrameSink final : public VideoFrameSink {
 public:
-  bool submit(std::shared_ptr<AVPixelBuffer> frame, const int64_t positionUs) override {
+  bool submit(std::shared_ptr<PixelBuffer> frame, const int64_t positionUs) override {
     {
       const std::lock_guard<std::mutex> lock(mutex);
       positions.push_back(positionUs);
     }
-    if (frame != nullptr) {
-      frame->release();
-    }
+    static_cast<void>(frame);
     submitted.fetch_add(1, std::memory_order_acq_rel);
     return true;
   }
 
-  void discard(std::shared_ptr<AVPixelBuffer> frame) override {
-    if (frame != nullptr) {
-      frame->release();
-    }
+  void discard(std::shared_ptr<PixelBuffer> frame) override {
+    static_cast<void>(frame);
     discarded.fetch_add(1, std::memory_order_acq_rel);
   }
 

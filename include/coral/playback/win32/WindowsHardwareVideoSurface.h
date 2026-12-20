@@ -31,7 +31,7 @@ namespace coral {
  * <p>This is the Windows counterpart of the Apple `AppleHardwareVideoSurface`: handing it to
  * `LivePlayer::enableVideoEffectPipeline` as `VideoEffectInput::decoderSurface` makes the WMF video
  * decoder open a Media Foundation DXGI device manager on {@link device()} and hand back
- * `WmfHardwarePixelBuffer`s - D3D11 textures - instead of copying the NV12 planes to system memory.
+ * D3D11 texture `PixelBuffer`s instead of copying the NV12 planes to system memory.
  *
  * <p>The device is borrowed and has to outlive the surface, the player and every frame the decoder
  * hands out. It must be created with `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` (Media Foundation's device

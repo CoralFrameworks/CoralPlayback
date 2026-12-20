@@ -653,10 +653,13 @@ void ProgressiveMediaPeriod::startLoading() {
     if (pendingResetPositionUs != Definitions::kTimeUnset) {
       // A canceled load may have queued samples from the old position after the seek was requested.
       // They are not part of the restarted load, and leaving them in front of the target would make
-      // the first sample of the new position look like it came from the old one.
-      for (size_t index = 0; index < sampleQueues.size(); ++index) {
-        sampleQueues[index]->discardTo(pendingResetPositionUs, /* toKeyframe= */ false,
-          trackState.trackEnabledStates[index]);
+      // the first sample of the new position look like it came from the old one. `seekInsideBufferUs`
+      // has already established that the retained queue has no keyframe that could decode back to
+      // the target (the sample timestamps may be non-monotonic in decode order, so a partial
+      // discard could also leave a stale tail in front of the new load). Reset every queue so the
+      // loader's fresh read from the preceding keyframe is the only data the decoder sees.
+      for (const auto& sampleQueue : sampleQueues) {
+        sampleQueue->reset();
       }
     }
     for (const auto& sampleQueue : sampleQueues) {

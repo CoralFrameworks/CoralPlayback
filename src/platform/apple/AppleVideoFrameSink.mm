@@ -36,24 +36,6 @@ namespace {
 
 constexpr size_t kConversionSlotCount = 3;
 
-bool isNv12(const CVPixelBufferRef buffer) {
-  const auto format = CVPixelBufferGetPixelFormatType(buffer);
-  return format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-         format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
-         format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-         format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
-}
-
-bool isBgra(const CVPixelBufferRef buffer) {
-  return CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA;
-}
-
-bool isP010(const CVPixelBufferRef buffer) {
-  const auto format = CVPixelBufferGetPixelFormatType(buffer);
-  return format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-         format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
-}
-
 void applyColorInfo(const ColorInfo& color, PixelBufferView* view) {
   view->bt709 = color.colorSpace == ColorInfo::SpaceType::kSpaceBT709;
   view->fullRange = color.colorRange == ColorInfo::RangeType::kRangeFull;
@@ -220,23 +202,6 @@ private:
   size_t mIndex = 0;
 };
 
-/**
- * Retains the platform pixel buffer without going through the decoder buffer's owner.
- *
- * <p>The input node keeps this token until the conversion pass that sampled the surface completed,
- * so the decoder cannot write a new image into the same surface while the GPU still reads it.
- * Releasing it only drops a CoreVideo reference; it never calls back into the decoder, so it stays
- * safe even after the decoder has been destroyed.
- */
-std::shared_ptr<void> retainPixelBuffer(const CVPixelBufferRef buffer) {
-  if (buffer == nullptr) {
-    return nullptr;
-  }
-  CFRetain(buffer);
-  return std::shared_ptr<void>(const_cast<void*>(static_cast<const void*>(buffer)),
-                               [](void* value) { CFRelease(static_cast<CFTypeRef>(value)); });
-}
-
 PixelBufferView makeView(const IOSurfaceRef surface, const uint32_t width, const uint32_t height,
                          const int64_t positionUs, const ColorInfo& color,
                          std::shared_ptr<void> lifetime,
@@ -258,6 +223,9 @@ PixelBufferView makeView(const IOSurfaceRef surface, const uint32_t width, const
   view.hdrMaxFrameAverageLightLevel = color.hdrStaticInfo.size() >= 25
     ? static_cast<uint32_t>((color.hdrStaticInfo[23] << 8) | color.hdrStaticInfo[24]) : 0;
   view.timestamp = RenderTime::fromTicks(positionUs, 1'000'000);
+  // The token owns the decoded PixelBuffer (or the conversion-ring lease) for as long as the graph
+  // may sample the surface: both the generic `owner` and the platform `lifetime` keep it alive.
+  view.owner = lifetime;
   view.lifetime = std::move(lifetime);
   applyColorInfo(color, &view);
   return view;
@@ -320,46 +288,46 @@ void AppleVideoFrameSink::setInputFormat(const std::shared_ptr<MediaFormat>& for
   static_cast<void>(format);
 }
 
-bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int64_t positionUs) {
+bool AppleVideoFrameSink::submit(std::shared_ptr<PixelBuffer> frame, const int64_t positionUs) {
   if (mState == nullptr || mState->input == nullptr || frame == nullptr) {
-    if (frame != nullptr) {
-      frame->release();
-    }
     return false;
   }
-  const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(frame);
-  if (hardware == nullptr) {
+  void* nativeSurface = nullptr;
+  uint32_t subresource = 0;
+  if (!frame->nativeHandle(PixelBufferNativeHandleKind::IOSurface, &nativeSurface, &subresource) ||
+      nativeSurface == nullptr) {
+    // A CPU PixelBuffer has no IOSurface; the CPU sink is the fallback for that frame. The legacy
+    // hardware sink only consumes the zero-copy storage.
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
-  auto* const source = static_cast<CVPixelBufferRef>(hardware->getNativeTexture());
-  if (source == nullptr) {
+  auto* const surface = static_cast<IOSurfaceRef>(nativeSurface);
+  const auto width = static_cast<uint32_t>(frame->width());
+  const auto height = static_cast<uint32_t>(frame->height());
+  if (width == 0 || height == 0) {
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
-
-  const auto color = frame->getColorInfo();
+  const auto color = frame->info().color;
+  const auto frameFormat = frame->format();
 
   if (mState->decodedFrameCallback) {
-    CVPixelBufferRetain(source);
-    mState->decodedFrameCallback(source, positionUs);
+    // The public callback contract still hands out a retained CVPixelBuffer. The unified handle
+    // exposes the IOSurface; recreate a +1 wrapper for the observer and let it take ownership.
+    CVPixelBufferRef callbackBuffer = nullptr;
+    const CVReturn created = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, surface,
+                                                               nullptr, &callbackBuffer);
+    if (created == kCVReturnSuccess && callbackBuffer != nullptr) {
+      mState->decodedFrameCallback(callbackBuffer, positionUs);
+    } else if (callbackBuffer != nullptr) {
+      CVPixelBufferRelease(callbackBuffer);
+    }
   }
 
-  if (isBgra(source)) {
+  if (frameFormat == PixelFormat::kFormatBGRA) {
     // The decoder already produced the layout the input imports; publish its own surface and keep
-    // the frame alive until the graph is done with it.
-    const auto width = static_cast<uint32_t>(CVPixelBufferGetWidth(source));
-    const auto height = static_cast<uint32_t>(CVPixelBufferGetHeight(source));
-    IOSurfaceRef surface = CVPixelBufferGetIOSurface(source);
-    if (surface == nullptr) {
-      mState->dropped.fetch_add(1, std::memory_order_relaxed);
-      frame->release();
-      return false;
-    }
-    PixelBufferView view = makeView(surface, width, height, positionUs, color,
-                                    retainPixelBuffer(source));
+    // the frame handle alive, through the view token, until the graph has finished with it.
+    PixelBufferView view = makeView(surface, width, height, positionUs, color, frame);
     // VideoToolbox's 32BGRA output is display-referred SDR; do not run the HLG/PQ tone mapper over
     // it again. The UI compositor owns the final display conversion.
     view.bt709 = true;
@@ -368,12 +336,8 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
     view.fullRange = true;
     if (mState->input->submit(view) != EffectResult::Success) {
       mState->dropped.fetch_add(1, std::memory_order_relaxed);
-      frame->release();
       return false;
     }
-    // The input node keeps the CoreVideo surface token until the graph submission completes; the
-    // decoder's own buffer can go back now, so VideoToolbox is not starved of pool slots.
-    frame->release();
     mState->submitted.fetch_add(1, std::memory_order_relaxed);
     if (mState->direct.fetch_add(1, std::memory_order_relaxed) == 0) {
       MINILOG_INFO("the Apple sink samples the decoder's BGRA IOSurface directly");
@@ -381,14 +345,10 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
     return true;
   }
 
-  if (!isNv12(source)) {
+  if (frameFormat != PixelFormat::kFormatNV12 && frameFormat != PixelFormat::kFormatP010) {
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
-
-  const auto width = static_cast<uint32_t>(CVPixelBufferGetWidth(source));
-  const auto height = static_cast<uint32_t>(CVPixelBufferGetHeight(source));
 
   // Metal can import the two 8-bit NV12 planes or the two 10-bit P010 planes directly. The input
   // node converts and tone-maps them in one GPU pass, and the decoder's own surface is sampled, so
@@ -397,33 +357,21 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
   const bool hdr = color.colorSpace == ColorInfo::SpaceType::kSpaceBT2020 &&
                    (color.colorTransfer == ColorInfo::TransferType::kTransferST2084 ||
                     color.colorTransfer == ColorInfo::TransferType::kTransferHLG);
-  const bool p010 = isP010(source);
+  const bool p010 = frameFormat == PixelFormat::kFormatP010;
   if (mState->backend == EffectBackend::Metal && (p010 || !hdr)) {
-    IOSurfaceRef surface = CVPixelBufferGetIOSurface(source);
-    if (surface == nullptr) {
-      mState->dropped.fetch_add(1, std::memory_order_relaxed);
-      frame->release();
-      return false;
-    }
-    PixelBufferView view = makeView(surface, width, height, positionUs, color,
-                                    retainPixelBuffer(source), EffectPixelFormat::YUV420,
-                                    p010);
+    PixelBufferView view = makeView(surface, width, height, positionUs, color, frame,
+                                    EffectPixelFormat::YUV420, p010);
     // The shader has to know the range of the samples in the decoder's surface, not the range the
     // container declares for the source. DarwinVideoDecoder creates its hardware surfaces as
-    // `...420YpCbCr...VideoRange`, so a full-range HLG source still arrives limited-range here. Using
-    // the container's `full` flag made the conversion skip the 64..940 expansion and expand the
-    // chroma by 896 instead of 512, which shifted saturation and contrast on an SDR display.
-    const OSType surfaceFormat = CVPixelBufferGetPixelFormatType(source);
+    // `...420YpCbCr...VideoRange`, so a full-range HLG source still arrives limited-range here. The
+    // IOSurface pixel format is the authoritative range of the mapped surface.
+    const OSType surfaceFormat = IOSurfaceGetPixelFormat(surface);
     view.fullRange = surfaceFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
                      surfaceFormat == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
     if (mState->input->submit(view) != EffectResult::Success) {
-      // The token releases the surface; the conversion ring has no frame left to fall back on, so
-      // this failure is reported as a drop.
       mState->dropped.fetch_add(1, std::memory_order_relaxed);
-      frame->release();
       return false;
     }
-    frame->release();
     mState->submitted.fetch_add(1, std::memory_order_relaxed);
     if (mState->direct.fetch_add(1, std::memory_order_relaxed) == 0) {
       MINILOG_INFO("the Apple sink samples the decoder's NV12 IOSurface directly");
@@ -437,7 +385,6 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
                    width, height);
     }
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
 
@@ -454,29 +401,41 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
   }
   if (index == kConversionSlotCount) {
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
   auto lease = std::make_shared<SlotLease>(mState, index);
   CVPixelBufferRef destination = mState->slots[index].buffer;
-  const OSStatus status = VTPixelTransferSessionTransferImage(mState->transfer, source,
-                                                              destination);
-  if (status != noErr) {
+
+  // The transfer session works on CVPixelBuffer objects; the unified handle exposes the IOSurface,
+  // so borrow it through a +1 CoreVideo wrapper that is released again immediately after the
+  // synchronous transfer.
+  CVPixelBufferRef transferSource = nullptr;
+  const CVReturn created = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, surface, nullptr,
+                                                             &transferSource);
+  if (created != kCVReturnSuccess || transferSource == nullptr) {
+    if (transferSource != nullptr) {
+      CVPixelBufferRelease(transferSource);
+    }
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
     return false;
   }
-  IOSurfaceRef surface = CVPixelBufferGetIOSurface(destination);
-  if (surface == nullptr) {
+  const OSStatus status = VTPixelTransferSessionTransferImage(mState->transfer, transferSource,
+                                                              destination);
+  CVPixelBufferRelease(transferSource);
+  if (status != noErr) {
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
-    frame->release();
+    return false;
+  }
+  IOSurfaceRef surfaceDestination = CVPixelBufferGetIOSurface(destination);
+  if (surfaceDestination == nullptr) {
+    mState->dropped.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
 
-  const PixelBufferView view = makeView(surface, width, height, positionUs, color,
+  const PixelBufferView view = makeView(surfaceDestination, width, height, positionUs, color,
                                         std::move(lease));
-  // The transfer is synchronous: the source decoder buffer can go back as soon as it returns.
-  frame->release();
+  // The transfer is synchronous: the decoder's frame can be dropped at the end of this call, while
+  // the ring slot lives on through the view token until the graph is done sampling it.
   if (mState->input->submit(view) != EffectResult::Success) {
     mState->dropped.fetch_add(1, std::memory_order_relaxed);
     return false;
@@ -488,10 +447,9 @@ bool AppleVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int
   return true;
 }
 
-void AppleVideoFrameSink::discard(std::shared_ptr<AVPixelBuffer> frame) {
-  if (frame != nullptr) {
-    frame->release();
-  }
+void AppleVideoFrameSink::discard(std::shared_ptr<PixelBuffer> frame) {
+  // Dropping the last shared_ptr releases the decoder buffer through its storage release hook.
+  static_cast<void>(frame);
 }
 
 void AppleVideoFrameSink::flush() {

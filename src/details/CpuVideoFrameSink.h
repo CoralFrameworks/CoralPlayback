@@ -43,9 +43,9 @@ public:
 
   void setInputFormat(const std::shared_ptr<MediaFormat>& format) override;
 
-  bool submit(std::shared_ptr<AVPixelBuffer> frame, int64_t positionUs) override;
+  bool submit(std::shared_ptr<PixelBuffer> frame, int64_t positionUs) override;
 
-  void discard(std::shared_ptr<AVPixelBuffer> frame) override;
+  void discard(std::shared_ptr<PixelBuffer> frame) override;
 
   void flush() override;
 

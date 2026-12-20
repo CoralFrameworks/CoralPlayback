@@ -38,8 +38,7 @@ namespace coral {
 namespace {
 
 std::shared_ptr<PixelBuffer> makeFrame() {
-  auto pixels = std::make_shared<I420PixelBuffer>(4, 4);
-  return PixelBuffer::fromAVPixelBuffer(pixels);
+  return PixelBuffer::createCpu(PixelFormat::kFormatI420, 4, 4);
 }
 
 class FakeThumbnailProvider final : public ThumbnailProvider {

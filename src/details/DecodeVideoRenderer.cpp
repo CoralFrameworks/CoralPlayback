@@ -494,7 +494,7 @@ void DecodeVideoRenderer::beginCatchUp() {
   MINILOG_DEBUG("catching up for {}ms, late frames are rendered", kCatchUpWindowMs);
 }
 
-void DecodeVideoRenderer::skipOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) {
+void DecodeVideoRenderer::skipOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer) {
   if (!frameBuffer) {
     return;
   }
@@ -502,38 +502,24 @@ void DecodeVideoRenderer::skipOutputBuffer(std::shared_ptr<AVPixelBuffer> frameB
   discardOutputBuffer(std::move(frameBuffer));
 }
 
-void DecodeVideoRenderer::discardOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer) {
+void DecodeVideoRenderer::discardOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer) {
+  if (frameBuffer == nullptr) {
+    return;
+  }
   if (mVideoEffectGraph != nullptr) {
     // The sink owns the frame and its platform release path; the renderer must not release it twice.
     if (mFrameSink != nullptr) {
       mFrameSink->discard(std::move(frameBuffer));
     } else if (mVideoDecoder != nullptr) {
-      mVideoDecoder->releaseOutputBuffer(std::move(frameBuffer), false);
-    } else if (frameBuffer != nullptr) {
-      frameBuffer->release();
+      mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
     }
     return;
   }
 
-  auto bufferMode = RenderType::RENDER_TYPE_NONE;
-  if (frameBuffer->getFormat() == PixelFormat::kFormatSurface) {
-    bufferMode = RenderType::RENDER_FORMAT_SURFACE;
-  } else {
-    bufferMode = RenderType::RENDER_FORMAT_YUV;
-  }
-  auto renderSurface = (bufferMode == RenderType::RENDER_FORMAT_SURFACE) && (mSurface != nullptr);
-  if (!renderSurface) {
-    if (mVideoDecoder) {
-      mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
-    } else {
-      frameBuffer->release();
-    }
-  } else {
-    if (mVideoDecoder) {
-      mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
-    } else {
-      frameBuffer->release();
-    }
+  // A PixelBuffer releases its storage when the last shared_ptr dies; the decoder call only exists
+  // for the platforms whose output still needs an explicit release (a MediaCodec surface ticket).
+  if (mVideoDecoder != nullptr) {
+    mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
   }
 }
 
@@ -574,7 +560,7 @@ void DecodeVideoRenderer::updateDroppedBufferCounters(int droppedBufferCount) {
   }
 }
 
-void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer,
+void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer,
   int64_t presentationTimeUs,
   const std::shared_ptr<MediaFormat>& mediaFormat) {
   if (mFrameMetadataListener != nullptr) {
@@ -591,9 +577,7 @@ void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<AVPixelBuffer> fram
     if (mFrameSink == nullptr) {
       updateDroppedBufferCounters(1);
       if (mVideoDecoder != nullptr) {
-        mVideoDecoder->releaseOutputBuffer(std::move(frameBuffer), false);
-      } else {
-        frameBuffer->release();
+        mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
       }
       return;
     }
@@ -621,7 +605,7 @@ void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<AVPixelBuffer> fram
   }
 
   auto bufferMode = RenderType::RENDER_TYPE_NONE;
-  if (frameBuffer->getFormat() == PixelFormat::kFormatSurface) {
+  if (frameBuffer->format() == PixelFormat::kFormatSurface) {
     bufferMode = RenderType::RENDER_FORMAT_SURFACE;
   } else {
     bufferMode = RenderType::RENDER_FORMAT_YUV;
@@ -632,13 +616,17 @@ void DecodeVideoRenderer::renderOutputBuffer(std::shared_ptr<AVPixelBuffer> fram
     // The effect graph is the only presentation path for CPU frames; without a graph the frame
     // has nowhere to go.
     updateDroppedBufferCounters(1);
-    frameBuffer->addFlag(AVBufferFlags::kDiscard);
-    mVideoDecoder->releaseOutputBuffer(std::move(frameBuffer), false);
+    frameBuffer->addFlag(PixelBufferFlags::Discard);
+    if (mVideoDecoder != nullptr) {
+      mVideoDecoder->releaseOutputBuffer(frameBuffer, false);
+    }
     MINILOG_DEBUG("skip video frame: render surface: {}, surface is null: {}",
       renderSurface, (mSurface == nullptr));
   } else {
     maybeNotifyVideoSizeChanged(frameBuffer->width(), frameBuffer->height());
-    mVideoDecoder->releaseOutputBuffer(std::move(frameBuffer), true);
+    if (mVideoDecoder != nullptr) {
+      mVideoDecoder->releaseOutputBuffer(frameBuffer, true);
+    }
     mConsecutiveDroppedFrameCount = 0;
     decoderCounters.renderedOutputBufferCount++;
     // Stored without the stream offset so that it can be compared with the playback position.
@@ -881,14 +869,14 @@ bool DecodeVideoRenderer::drainOutputBuffer(int64_t positionUs, int64_t elapsedR
       }
       return false;
     }
-    decoderCounters.skippedOutputBufferCount += mOutputBuffer->skippedOutputBufferCount;
-    mBuffersInCodecCount -= mOutputBuffer->skippedOutputBufferCount;
+    decoderCounters.skippedOutputBufferCount += mOutputBuffer->skippedOutputBufferCount();
+    mBuffersInCodecCount -= mOutputBuffer->skippedOutputBufferCount();
   }
 
   // handle end of stream
   if (mOutputBuffer->isEndOfStream()) {
-    mOutputBuffer->release();
-    mOutputBuffer = nullptr;
+    // Dropping the last handle runs the storage's release hook; there is no separate release().
+    mOutputBuffer.reset();
     if (mDecoderReinitializationState == kReinitializationStateWaitEndOfStream) {
       // We're waiting to re-initialize the decoder, and have now processed all
       // final buffers.

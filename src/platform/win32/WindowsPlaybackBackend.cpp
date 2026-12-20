@@ -7,6 +7,7 @@
 #include <coral/codec/HardwareVideo.h>
 #include <coral/codec/MediaCodec.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferD3D11.h>
 
 #include "WindowsMediaEngineExtension.h"
 #include "WindowsMediaEngineThread.h"
@@ -573,29 +574,6 @@ std::vector<uint8_t> readPsshBox(const std::string& path) {
   }
   return {};
 }
-class MediaEnginePixelBuffer final : public HardwarePixelBuffer {
-public:
-  MediaEnginePixelBuffer(ID3D11Texture2D* texture, int width, int height)
-      : texture_(texture), width_(width), height_(height) {
-    if (texture_ != nullptr) texture_->AddRef();
-  }
-  ~MediaEnginePixelBuffer() override {
-    if (texture_ != nullptr) texture_->Release();
-  }
-  void release() override {}
-  [[nodiscard]] PixelFormat getFormat() const override { return PixelFormat::kFormatBGRA; }
-  [[nodiscard]] int width() const override { return width_; }
-  [[nodiscard]] int height() const override { return height_; }
-  [[nodiscard]] void* getNativeTexture() const override { return texture_; }
-  [[nodiscard]] uint32_t getSubresource() const override { return 0; }
-  [[nodiscard]] TextureFormat getTextureFormat() const override { return TextureFormat::kRgba; }
-
-private:
-  ID3D11Texture2D* texture_ = nullptr;
-  int width_ = 0;
-  int height_ = 0;
-};
-
 class MediaEnginePlayer;
 
 class MediaEngineNotify final
@@ -959,8 +937,13 @@ private:
       hr = engine_->TransferVideoFrame(texture.Get(), nullptr, &destination, nullptr);
     }
     if (SUCCEEDED(hr)) {
-      sink->submit(std::make_shared<MediaEnginePixelBuffer>(texture.Get(),
-          transferWidth_, transferHeight_), pts / 10);
+      // The Media Engine wrote a packed BGRA texture. Wrapping it as the unified PixelBuffer takes
+      // its own COM reference and returns the texture to the ring when the last handle dies.
+      const auto frame = createD3D11PixelBuffer(texture.Get(), transferWidth_, transferHeight_,
+          PixelFormat::kFormatBGRA, ColorInfo(), pts / 10);
+      if (frame != nullptr) {
+        sink->submit(frame, pts / 10);
+      }
     }
   }
   void onEvent(DWORD event) {

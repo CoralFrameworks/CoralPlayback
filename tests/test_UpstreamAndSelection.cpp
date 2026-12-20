@@ -778,6 +778,33 @@ TEST(SampleQueueTest, ReportsTheMediaItDiscardsFromTheBack) {
   queue->setUpstreamDiscardedListener(nullptr);
 }
 
+TEST(SampleQueueTest, AFailedSeekLeavesTheReadPositionUnchanged) {
+  auto allocator = std::make_shared<DefaultAllocator>(/* trimOnReset= */ true, 1024);
+  auto queue = std::make_shared<SampleQueue>(allocator, MediaType::kMediaTypeAudio);
+  queue->setFormat(createAudioFormat(2, 48000, 128000));
+
+  const uint8_t sample = 0;
+  for (int i = 0; i < 4; ++i) {
+    queue->appendSampleData(&sample, 1, i * 1000, AVBufferFlags::kKeyFrame);
+  }
+
+  FormatHolder holder;
+  auto buffer = std::make_shared<AVPacketBuffer>(MediaType::kMediaTypeAudio);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), /* formatRequired= */ true, false),
+    Definitions::kResultFormatRead);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), false, false),
+    Definitions::kResultBufferRead);
+  ASSERT_EQ(queue->getReadIndex(), 1);
+
+  // The target is beyond the queued data, so no seek can land. The failed attempt must not rewind
+  // the read cursor: the next sample read is still sample 1, not sample 0 again.
+  EXPECT_FALSE(queue->seekTo(10000, false));
+  EXPECT_EQ(queue->getReadIndex(), 1);
+  ASSERT_EQ(queue->readSample(holder, buffer.get(), false, false),
+    Definitions::kResultBufferRead);
+  EXPECT_EQ(buffer->timeUs(), 1000);
+}
+
 /**
  * A format is owned by whatever is given it: a consumer that was handed a format keeps it even when the
  * producer that reported it lets go of its own reference.

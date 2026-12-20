@@ -27,6 +27,7 @@
 #include <coral/codec/VideoFrameMetadataListener.h>
 #include <coral/codec/MediaCodec.h>
 #include <coral/media/PacketBuffer.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <atomic>
 #include <mutex>
@@ -58,7 +59,7 @@ public:
   /**
    * Installs the platform frame sink and the decoder surface that feeds it.
    *
-   * <p>The sink is the only part of the effect path that knows how a decoded `AVPixelBuffer`
+   * <p>The sink is the only part of the effect path that knows how a decoded `PixelBuffer`
    * becomes an effect input. The renderer never inspects the frame's platform type. The decoder
    * surface is null for a CPU sink and is the platform `VideoSurface` (SurfaceTexture, D3D11,
    * IOSurface) for a hardware sink.
@@ -244,9 +245,9 @@ private:
    *
    * @param frameBuffer The output buffer to skip.
    */
-  void skipOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer);
+  void skipOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer);
 
-  void discardOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer);
+  void discardOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer);
 
   /**
    * Drops frames from the current output buffer to the next keyframe at or
@@ -277,7 +278,7 @@ private:
    * @param frameBuffer {@link VideoDecoderOutputBuffer} to render.
    * @param presentationTimeUs Presentation time in microseconds.
    */
-  void renderOutputBuffer(std::shared_ptr<AVPixelBuffer> frameBuffer,
+  void renderOutputBuffer(std::shared_ptr<PixelBuffer> frameBuffer,
     int64_t presentationTimeUs,
     const std::shared_ptr<MediaFormat>& mediaFormat);
 
@@ -455,7 +456,7 @@ private:
   std::unique_ptr<VideoDecoder> mVideoDecoder;
   //!< input and output buffer
   std::shared_ptr<AVPacketBuffer> mInputBuffer;
-  std::shared_ptr<AVPixelBuffer> mOutputBuffer;
+  std::shared_ptr<PixelBuffer> mOutputBuffer;
   std::unique_ptr<TimedFormatQueue> mFormatQueue;
 
   //!< legacy presentation surface, used only when no effect graph is installed

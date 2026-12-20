@@ -17,6 +17,8 @@
 #include <coral/playback/DiskThumbnailProvider.h>
 
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferLockGuard.h>
 
 #include <gtest/gtest.h>
 
@@ -30,9 +32,21 @@ namespace coral {
 namespace {
 
 std::shared_ptr<PixelBuffer> makeBgraFrame(const uint8_t value) {
-  auto frame = std::make_shared<BgraPixelBuffer>(4, 4);
-  std::fill(frame->data(), frame->data() + frame->size(), value);
-  return PixelBuffer::fromAVPixelBuffer(frame);
+  auto frame = PixelBuffer::createCpu(PixelFormat::kFormatBGRA, 4, 4);
+  if (frame == nullptr) {
+    return nullptr;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard lock(frame);
+  if (!lock.lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 1 ||
+      planes[0].data == nullptr || planes[0].rowBytes < 4 * 4) {
+    return nullptr;
+  }
+  for (int row = 0; row < 4; ++row) {
+    std::fill_n(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes, 4 * 4, value);
+  }
+  return frame;
 }
 
 class FakeThumbnailProvider final : public ThumbnailProvider {

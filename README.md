@@ -221,7 +221,7 @@ decoder, each supplied by the framework below CoralPlayback:
   graph's `AppleIOSurfaceOutputNode`, which copies the composed frame into the surface on the GPU.
   The host then presents that surface without a readback.
 - **Video input** — `DecodeVideoRenderer` never inspects a platform frame. It hands each decoded
-  `AVPixelBuffer` to a `VideoFrameSink`, and the platform implementation converts or publishes it.
+  `PixelBuffer` to a `VideoFrameSink`, and the platform implementation converts or publishes it.
   A `VideoEffectInput` aggregates the graph's input node, the decoder surface and the sink (plus an
   optional platform graphics context) so the host has one entry point. The default CPU sink
   (`CpuVideoFrameSink`) converts I420/NV12 planes and uploads them through `VideoFrameInputNode`;

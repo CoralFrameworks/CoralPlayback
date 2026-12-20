@@ -17,7 +17,7 @@
 #ifndef CORAL_PLAYBACK_THUMBNAIL_H
 #define CORAL_PLAYBACK_THUMBNAIL_H
 
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBuffer.h>
 
 #include <cstdint>
 #include <functional>

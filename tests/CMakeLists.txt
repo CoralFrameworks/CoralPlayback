@@ -125,11 +125,14 @@ endif ()
 
 if (APPLE)
   # The Apple bridge: the IOSurface wrapper, the output factory and the IOSurface output node. The
-  # platform headers come from `effect_apple`, which `playback` links publicly.
+  # platform headers come from `effect_apple`, which `playback` links publicly, so the executable gets
+  # that one copy through the playback dylib. Linking the OBJECT library into the executable a second
+  # time would duplicate its RTTI (vtable/type_info) and make `dynamic_pointer_cast` to the Apple node
+  # types fail across the two copies.
   target_sources(${TARGET} PRIVATE test_AppleOutputBinding.cpp)
   # AppleIOSurfaceGL.mm uses the OpenGL entry points directly, and effect_apple records them as
   # unresolved; the executable is the one that has to bring in the framework.
-  target_link_libraries(${TARGET} PRIVATE effect_apple "-framework CoreVideo" "-framework OpenGL")
+  target_link_libraries(${TARGET} PRIVATE "-framework CoreVideo" "-framework OpenGL")
 endif ()
 
 set_target_properties(${TARGET} PROPERTIES FOLDER Tests)

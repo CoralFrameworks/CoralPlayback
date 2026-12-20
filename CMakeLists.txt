@@ -452,7 +452,6 @@ set(SRCS
     src/details/LoudnessNormalizer.cpp
     src/details/LoudnessNormalizer.h
     src/details/ChapterThumbnailProvider.cpp
-    src/details/CpuBgraPixelBufferStorage.h
     src/details/CpuVideoFrameSink.cpp
     src/details/CpuVideoFrameSink.h
     src/details/DecodeAudioRenderer.cpp

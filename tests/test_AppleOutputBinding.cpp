@@ -930,7 +930,11 @@ TEST(AppleLivePlayerEffectTest, ReportsAndSelectsSideLoadedSubtitleTracks) {
     }
     return false;
   }, 5s)) << "the selected subtitle track is not the target";
-  EXPECT_GT(probe->tracksChangedCount(), changesBefore);
+  // selectTrack() is asynchronous: the selector state is updated by the message handler, while the
+  // tracks-changed event is dispatched from the  following reselect message. Wait for the event
+  // instead of asserting immediately after the selector has flipped.
+  EXPECT_TRUE(waitFor([&] { return probe->tracksChangedCount() > changesBefore; }, 5s))
+      << "the tracks-changed event was not delivered after selecting the subtitle track";
   player->release();
 }
 

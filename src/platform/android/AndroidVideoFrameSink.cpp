@@ -24,20 +24,18 @@ bool AndroidSurfaceTextureFrameSink::isPullModel() const {
   return true;
 }
 
-bool AndroidSurfaceTextureFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, int64_t positionUs) {
+bool AndroidSurfaceTextureFrameSink::submit(std::shared_ptr<PixelBuffer> frame, int64_t positionUs) {
   static_cast<void>(positionUs);
   // The sampled-surface decoder already rendered the frame and released the MediaCodec index; the
-  // ticket only has to return to the decoder's pool. The SurfaceTexture input node owns the pixels.
-  if (frame != nullptr) {
-    frame->release();
-  }
+  // ticket only has to return to the decoder's pool. Dropping the shared_ptr runs the storage's
+  // release hook through RAII; the SurfaceTexture input node owns the pixels.
+  static_cast<void>(frame);
   return true;
 }
 
-void AndroidSurfaceTextureFrameSink::discard(std::shared_ptr<AVPixelBuffer> frame) {
-  if (frame != nullptr) {
-    frame->release();
-  }
+void AndroidSurfaceTextureFrameSink::discard(std::shared_ptr<PixelBuffer> frame) {
+  // Dropping the last reference releases a decoder ticket through the storage's release hook.
+  static_cast<void>(frame);
 }
 
 void AndroidSurfaceTextureFrameSink::flush() {

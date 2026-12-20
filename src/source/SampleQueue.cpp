@@ -239,20 +239,20 @@ bool SampleQueue::seekTo(int sampleIndex) {
 
 bool SampleQueue::seekTo(int64_t timeUs, bool allowTimeBeyondBuffer) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
-  rewind();
-  int relativeReadIndex = getRelativeIndex(readPosition);
-  if (!hasNextSample() || timeUs < metaInfoQueue[relativeReadIndex].timeUs ||
+  // Search from the front of the retained queue without moving the read cursor first. A seek that
+  // cannot land on a keyframe must leave `readPosition` and the sample-data cursor untouched so the
+  // caller still sees the queue state it had before the failed seek.
+  if (length == 0 || timeUs < metaInfoQueue.front().timeUs ||
       (timeUs > largestQueuedTimestampUs && !allowTimeBeyondBuffer)) {
     return false;
   }
-  int offset =
-      findSampleBefore(relativeReadIndex, length - readPosition, timeUs,
-          /* keyframe= */ true);
+  const int offset = findSampleBefore(0, length, timeUs, /* keyframe= */ true);
   if (offset == Definitions::kPositionUnset) {
     return false;
   }
+  rewind();
   startTimeUs = timeUs;
-  readPosition += offset;
+  readPosition = offset;
   return true;
 }
 

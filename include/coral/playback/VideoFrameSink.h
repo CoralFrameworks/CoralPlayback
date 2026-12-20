@@ -19,6 +19,7 @@
 
 #include <coral/effect/EffectTypes.h>
 
+#include <coral/media/PixelBuffer.h>
 #include <coral/media/Types.h>
 
 #include <cstdint>
@@ -27,7 +28,6 @@
 
 namespace coral {
 
-class AVPixelBuffer;
 class EffectInputNode;
 class MediaFormat;
 class VideoSurface;
@@ -36,7 +36,7 @@ class VideoSurface;
  * The platform seam that turns a decoded frame into input for the effect graph.
  *
  * <p>This is the modern counterpart of the old `codec::VideoFrameRenderer::setOutputBuffer`:
- * the player's video renderer hands the sink the `AVPixelBuffer` it decided to present, and the
+ * the player's video renderer hands the sink the `PixelBuffer` it decided to present, and the
  * sink - which lives in `src/platform/<platform>` - does whatever that platform needs. A CPU sink
  * converts the planes and uploads them; a Windows sink converts to a D3D11 texture and publishes a
  * `PixelBufferView`; an Apple sink publishes the `CVPixelBuffer`'s `IOSurface`; an Android
@@ -48,9 +48,10 @@ class VideoSurface;
  *
  * ## Ownership
  *
- * `submit` and `discard` take ownership of the frame. The sink releases it, hands it to a platform
- * input, or keeps it alive until the GPU has sampled it; the renderer never releases a frame it gave
- * to the sink. A sink that fails to consume a frame must still release it before returning.
+ * `submit` and `discard` take ownership of the frame handle. The sink drops it, hands it to a
+ * platform input, or keeps it alive until the GPU has sampled it; the renderer never releases a frame
+ * it gave to the sink. A sink that fails to consume a frame simply lets its shared_ptr go out of
+ * scope before returning; the PixelBuffer storage releases its decoder slot when the last handle dies.
  */
 class VideoFrameSink {
 public:
@@ -95,10 +96,10 @@ public:
    * @return true when the frame was accepted; false when it was dropped. The sink owns the frame in
    *         both cases.
    */
-  virtual bool submit(std::shared_ptr<AVPixelBuffer> frame, int64_t positionUs) = 0;
+  virtual bool submit(std::shared_ptr<PixelBuffer> frame, int64_t positionUs) = 0;
 
   /** Releases a frame the renderer decided not to present. */
-  virtual void discard(std::shared_ptr<AVPixelBuffer> frame) = 0;
+  virtual void discard(std::shared_ptr<PixelBuffer> frame) = 0;
 
   /** Drops queued platform frames and handles, for example after a seek. */
   virtual void flush() = 0;

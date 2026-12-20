@@ -17,6 +17,7 @@
 #include <coral/playback/DiskThumbnailProvider.h>
 
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <system_error>
@@ -75,14 +77,27 @@ std::shared_ptr<PixelBuffer> loadFrame(const std::filesystem::path& path, const 
       byteCount != width * height * 4) {
     return nullptr;
   }
-  auto frame = std::make_shared<BgraPixelBuffer>(static_cast<int>(width), static_cast<int>(height));
-  if (frame->size() != byteCount ||
-      !readExact(stream, frame->data(), frame->size())) {
+  auto frame = PixelBuffer::createCpu(PixelFormat::kFormatBGRA, static_cast<int>(width),
+                                      static_cast<int>(height));
+  if (frame == nullptr) {
     return nullptr;
+  }
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard lock(frame);
+  if (!lock.lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 1 ||
+      planes[0].data == nullptr || planes[0].rowBytes < static_cast<int>(width * 4)) {
+    return nullptr;
+  }
+  for (uint32_t row = 0; row < height; ++row) {
+    if (!readExact(stream, planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+                   static_cast<size_t>(width) * 4)) {
+      return nullptr;
+    }
   }
   static_cast<void>(storedPositionUs);
   static_cast<void>(positionUs);
-  return PixelBuffer::fromAVPixelBuffer(frame);
+  return frame;
 }
 
 bool saveFrame(const std::filesystem::path& path, const Thumbnail& thumbnail) {
@@ -94,16 +109,17 @@ bool saveFrame(const std::filesystem::path& path, const Thumbnail& thumbnail) {
   }
   PixelBufferPlane planes[4] = {};
   uint32_t planeCount = 0;
-  if (!thumbnail.frame->lock(PixelBufferLockMode::Read, planes, &planeCount) ||
-      planeCount != 1 || planes[0].data == nullptr || planes[0].rowBytes <= 0) {
+  PixelBufferLockGuard lock(thumbnail.frame);
+  if (!lock.lock(PixelBufferLockMode::Read, planes, &planeCount) || planeCount < 1 ||
+      planes[0].data == nullptr || planes[0].rowBytes <= 0) {
     return false;
   }
   const int width = thumbnail.frame->width();
   const int height = thumbnail.frame->height();
-  const size_t expected = static_cast<size_t>(width) * height * 4;
-  if (width <= 0 || height <= 0 || static_cast<size_t>(planes[0].rowBytes) !=
-      static_cast<size_t>(width) * 4) {
-    thumbnail.frame->unlock();
+  const size_t rowBytes = static_cast<size_t>(width) * 4;
+  const size_t expected = rowBytes * static_cast<size_t>(height);
+  if (width <= 0 || height <= 0 || expected > std::numeric_limits<uint32_t>::max() ||
+      static_cast<size_t>(planes[0].rowBytes) < rowBytes) {
     return false;
   }
 
@@ -111,7 +127,6 @@ bool saveFrame(const std::filesystem::path& path, const Thumbnail& thumbnail) {
   temporary += ".tmp";
   std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
   if (!stream) {
-    thumbnail.frame->unlock();
     return false;
   }
   const uint32_t byteCount = static_cast<uint32_t>(expected);
@@ -120,9 +135,12 @@ bool saveFrame(const std::filesystem::path& path, const Thumbnail& thumbnail) {
   stream.write(reinterpret_cast<const char*>(&height), sizeof(uint32_t));
   stream.write(reinterpret_cast<const char*>(&thumbnail.positionUs), sizeof(int64_t));
   stream.write(reinterpret_cast<const char*>(&byteCount), sizeof(byteCount));
-  stream.write(reinterpret_cast<const char*>(planes[0].data), byteCount);
+  for (int row = 0; row < height && stream.good(); ++row) {
+    stream.write(reinterpret_cast<const char*>(
+                   planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes),
+                 static_cast<std::streamsize>(rowBytes));
+  }
   stream.close();
-  thumbnail.frame->unlock();
   if (!stream) {
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);

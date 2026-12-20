@@ -32,7 +32,7 @@ class WindowsD3D11InputNode;
  * The Windows sink: a WMF decoder's D3D11 texture becomes a `WindowsD3D11InputNode` frame.
  *
  * <p>This is the Windows counterpart of `AppleVideoFrameSink`. The decoder produces
- * `WmfHardwarePixelBuffer`s whose native texture is an `ID3D11Texture2D` on the surface's device. A
+ * decoded `PixelBuffer`s whose native texture is an `ID3D11Texture2D` on the surface's device. A
  * frame the decoder already wrote in a layout the input node imports (RGBA) is submitted directly, so
  * the engine samples the decoder's own allocation. A frame in the decoder's native NV12 layout is first
  * converted to BGRA on the GPU with a `ID3D11VideoProcessor` and the result is submitted; the CPU never
@@ -75,9 +75,9 @@ public:
   /** `kFormatInvalid`: the decoder keeps its native NV12 hardware output. */
   [[nodiscard]] PixelFormat processFormat() const override;
 
-  bool submit(std::shared_ptr<AVPixelBuffer> frame, int64_t positionUs) override;
+  bool submit(std::shared_ptr<PixelBuffer> frame, int64_t positionUs) override;
 
-  void discard(std::shared_ptr<AVPixelBuffer> frame) override;
+  void discard(std::shared_ptr<PixelBuffer> frame) override;
 
   void flush() override;
 

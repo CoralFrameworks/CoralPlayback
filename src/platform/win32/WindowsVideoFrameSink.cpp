@@ -334,11 +334,6 @@ D3D11_VIDEO_PROCESSOR_COLOR_SPACE outputColorSpace() {
   return space;
 }
 
-/** Releases the decoder's buffer exactly once, when the graph has finished sampling the texture. */
-std::shared_ptr<void> makeDecoderLifetime(std::shared_ptr<AVPixelBuffer> frame) {
-  return std::shared_ptr<void>(frame.get(), [frame](void*) mutable { frame->release(); });
-}
-
 /** Returns one conversion slot to the ring when the graph no longer samples its texture. */
 class SlotLease final {
 public:
@@ -755,43 +750,41 @@ PixelFormat WindowsVideoFrameSink::processFormat() const {
   return PixelFormat::kFormatInvalid;
 }
 
-bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const int64_t positionUs) {
+bool WindowsVideoFrameSink::submit(std::shared_ptr<PixelBuffer> frame, const int64_t positionUs) {
   if (mInput == nullptr || frame == nullptr) {
-    if (frame != nullptr) {
-      frame->release();
-    }
     if (mState != nullptr) {
       ++mState->dropped;
     }
     return false;
   }
-  const auto hardware = std::dynamic_pointer_cast<HardwarePixelBuffer>(frame);
-  if (hardware == nullptr) {
-    // A software MFT produced this frame; there is no texture to sample, and the graph's input node
-    // is the D3D11 one. Count it and let the decoder's next frame try again.
+  void* nativeTexture = nullptr;
+  uint32_t subresource = 0;
+  if (!frame->nativeHandle(PixelBufferNativeHandleKind::D3D11Texture2D, &nativeTexture,
+                           &subresource) || nativeTexture == nullptr) {
+    // A software MFT produced a CPU PixelBuffer; there is no texture to sample, and the graph's
+    // input node is the D3D11 one. Count it and let the decoder's next frame try again.
     ++mState->dropped;
-    frame->release();
     return false;
   }
-  auto* const texture = static_cast<ID3D11Texture2D*>(hardware->getNativeTexture());
-  if (texture == nullptr) {
-    ++mState->dropped;
-    frame->release();
-    return false;
-  }
-  const auto width = static_cast<uint32_t>(hardware->width());
-  const auto height = static_cast<uint32_t>(hardware->height());
+  auto* const texture = static_cast<ID3D11Texture2D*>(nativeTexture);
+  const auto width = static_cast<uint32_t>(frame->width());
+  const auto height = static_cast<uint32_t>(frame->height());
   if (width == 0 || height == 0) {
     ++mState->dropped;
-    frame->release();
     return false;
   }
   const RenderTime timestamp = RenderTime::fromTicks(positionUs, 1'000'000);
+  const auto frameFormat = frame->format();
+  const ColorInfo& color = frame->info().color;
 
-  if (hardware->getTextureFormat() == HardwarePixelBuffer::TextureFormat::kRgba) {
-    // The decoder wrote a layout the input node imports as-is: sample its own allocation.
-    const auto result = mInput->submit(texture, width, height, EffectPixelFormat::RGBA8, timestamp,
-                                       makeDecoderLifetime(frame));
+  if (frameFormat == PixelFormat::kFormatBGRA || frameFormat == PixelFormat::kFormatRGBA) {
+    // The decoder wrote a layout the input node imports as-is: sample its own allocation. The
+    // PixelBuffer token owns the texture reference and releases the decoder's frame when the graph
+    // drops the last view that names it.
+    const EffectPixelFormat effectFormat = frameFormat == PixelFormat::kFormatBGRA
+                                              ? EffectPixelFormat::BGRA8
+                                              : EffectPixelFormat::RGBA8;
+    const auto result = mInput->submit(texture, width, height, effectFormat, timestamp, frame);
     if (result != EffectResult::Success) {
       ++mState->dropped;
       return false;
@@ -803,18 +796,16 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     return true;
   }
 
-  const auto textureFormat = hardware->getTextureFormat();
-  const ColorInfo& p010Color = hardware->getColorInfo();
   // On an SDR display the full-range camera files match the desktop player through the video
   // processor's standard conversion, while a limited-range HLG surface (the iPhone case) loses too
   // much chroma there and needs the P010 tone-map shader. An HDR-capable display keeps the P010
   // planes for every frame.
-  const bool useToneMappedP010 = mState->toneMapP010 || p010Color.colorRange != ColorInfo::RangeType::kRangeFull;
-  if (useToneMappedP010 && textureFormat == HardwarePixelBuffer::TextureFormat::kP010) {
+  const bool useToneMappedP010 = mState->toneMapP010 ||
+                                 color.colorRange != ColorInfo::RangeType::kRangeFull;
+  if (useToneMappedP010 && frameFormat == PixelFormat::kFormatP010) {
     // P010 is the HDR-capable layout. The effect input node borrows this decoder device, reads the
     // R16/R16G16 plane views directly, and only shares its converted plane textures with Vulkan;
     // the decoder's own texture never goes through a P010 ring copy.
-    const ColorInfo& color = hardware->getColorInfo();
     PixelBufferView view;
     view.width = width;
     view.height = height;
@@ -822,7 +813,7 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     view.storage = PixelBufferStorageKind::D3D11Texture;
     view.nativeKind = NativeHandleKind::D3D11Texture2D;
     view.nativeHandle = texture;
-    view.nativeSubresource = hardware->getSubresource();
+    view.nativeSubresource = subresource;
     view.p010 = true;
     view.fullRange = color.colorRange == ColorInfo::RangeType::kRangeFull;
     view.bt2020 = color.colorSpace == ColorInfo::SpaceType::kSpaceBT2020;
@@ -831,7 +822,8 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
                          ? EffectHdrTransfer::HLG
                          : EffectHdrTransfer::PQ;
     view.timestamp = timestamp;
-    view.lifetime = makeDecoderLifetime(frame);
+    view.owner = frame;
+    view.lifetime = frame;
     const auto result = mInput->submit(view);
     if (result != EffectResult::Success) {
       if (!mState->warnedConversion.exchange(true, std::memory_order_relaxed)) {
@@ -842,28 +834,25 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
     }
     if (mState->converted.fetch_add(1, std::memory_order_relaxed) == 0) {
       MINILOG_INFO("the Windows sink hands the decoder's P010 surface to the effect tone-map path ({}x{}, "
-                   "subresource {}, color={} range={} transfer={})", width, height,
-                   hardware->getSubresource(), static_cast<int>(color.colorSpace),
-                   static_cast<int>(color.colorRange), static_cast<int>(color.colorTransfer));
+                   "subresource {}, color={} range={} transfer={})", width, height, subresource,
+                   static_cast<int>(color.colorSpace), static_cast<int>(color.colorRange),
+                   static_cast<int>(color.colorTransfer));
     }
     ++mState->submitted;
     return true;
   }
 
-  if ((textureFormat != HardwarePixelBuffer::TextureFormat::kNv12 &&
-       textureFormat != HardwarePixelBuffer::TextureFormat::kP010) ||
+  if ((frameFormat != PixelFormat::kFormatNV12 && frameFormat != PixelFormat::kFormatP010) ||
       !isVideoProcessorInputTexture(texture)) {
     if (!mState->warnedConversion.exchange(true, std::memory_order_relaxed)) {
       MINILOG_WARN("the Windows sink cannot read this frame's texture layout; the CPU input is the "
                    "fallback for it");
     }
     ++mState->dropped;
-    frame->release();
     return false;
   }
 
   if (!mState->warnedColor.exchange(true, std::memory_order_relaxed)) {
-    const auto& color = hardware->getColorInfo();
     MINILOG_DEBUG("the Windows sink sees color space={} range={} transfer={}",
                  static_cast<int>(color.colorSpace), static_cast<int>(color.colorRange),
                  static_cast<int>(color.colorTransfer));
@@ -887,8 +876,8 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
           if (!mState->decoderMutexSeen.exchange(true, std::memory_order_relaxed)) {
             MINILOG_INFO("the Windows sink waits on the decoder texture's keyed mutex");
           }
-          converted = convertLocked(*mState, texture, hardware->getSubresource(), width, height,
-                                    hardware->getColorInfo(), index, error);
+          converted = convertLocked(*mState, texture, subresource, width, height, color, index,
+                                    error);
           if (hasDecoderMutex) {
             decoderMutex->ReleaseSync(0);
           }
@@ -906,16 +895,15 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
       MINILOG_WARN("the Windows sink dropped an NV12/P010 frame: {}", error);
     }
     ++mState->dropped;
-    frame->release();
     return false;
   }
 
   // The blit has completed, so the decoder may reuse its texture; the converted slot stays leased to
-  // the graph until the frame that samples it is done.
+  // the graph until the frame that samples it is done. The decoder frame drops at the end of this
+  // call and releases the texture through its storage hook.
   auto lease = std::make_shared<SlotLease>(mState, index);
   const auto result = mInput->submit(mState->slots[index].texture.Get(), width, height,
                                      EffectPixelFormat::BGRA8, timestamp, std::move(lease));
-  frame->release();
   if (result != EffectResult::Success) {
     ++mState->dropped;
     return false;
@@ -928,10 +916,9 @@ bool WindowsVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, const i
   return true;
 }
 
-void WindowsVideoFrameSink::discard(std::shared_ptr<AVPixelBuffer> frame) {
-  if (frame != nullptr) {
-    frame->release();
-  }
+void WindowsVideoFrameSink::discard(std::shared_ptr<PixelBuffer> frame) {
+  // Dropping the last shared_ptr runs the storage release hook for the decoder buffer.
+  static_cast<void>(frame);
 }
 
 void WindowsVideoFrameSink::flush() {

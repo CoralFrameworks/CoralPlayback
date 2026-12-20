@@ -20,9 +20,8 @@
 
 #if defined(CORAL_PLAYBACK_HAS_FFMPEG)
 
-#include "details/CpuBgraPixelBufferStorage.h"
-
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBufferCpu.h>
+#include <coral/media/PixelBufferLockGuard.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -34,6 +33,7 @@ extern "C" {
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -288,9 +288,25 @@ struct FfmpegThumbnailProvider::State {
           destinationStride) <= 0) {
       return thumbnail;
     }
-    thumbnail.frame = PixelBuffer::create(std::make_shared<CpuBgraPixelBufferStorage>(
-      static_cast<uint32_t>(targetWidth), static_cast<uint32_t>(targetHeight), std::move(pixels),
-      positionUs));
+    auto frameBuffer = PixelBuffer::createCpu(PixelFormat::kFormatBGRA, targetWidth, targetHeight);
+    if (frameBuffer == nullptr) {
+      return thumbnail;
+    }
+    PixelBufferPlane planes[4] = {};
+    uint32_t planeCount = 0;
+    PixelBufferLockGuard lock(frameBuffer);
+    const size_t rowBytes = static_cast<size_t>(targetWidth) * 4;
+    if (!lock.lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 1 ||
+        planes[0].data == nullptr || planes[0].height < targetHeight ||
+        planes[0].rowBytes <= 0 || static_cast<size_t>(planes[0].rowBytes) < rowBytes) {
+      return thumbnail;
+    }
+    for (int row = 0; row < targetHeight; ++row) {
+      std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+                  pixels.data() + static_cast<size_t>(row) * rowBytes, rowBytes);
+    }
+    frameBuffer->setTimeUs(positionUs);
+    thumbnail.frame = std::move(frameBuffer);
     return thumbnail;
   }
 

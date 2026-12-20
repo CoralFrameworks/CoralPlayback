@@ -28,9 +28,8 @@
 #define NOMINMAX
 #endif
 
-#include "details/CpuBgraPixelBufferStorage.h"
-
-#include <coral/media/PixelBufferHandle.h>
+#include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 
 #include <mfapi.h>
 #include <mferror.h>
@@ -43,6 +42,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstring>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -282,8 +282,27 @@ struct WindowsThumbnailProvider::State {
       }
     }
     buffer->Unlock();
-    thumbnail.frame = PixelBuffer::create(std::make_shared<CpuBgraPixelBufferStorage>(
-      targetWidth, targetHeight, std::move(pixels), positionUs, static_cast<int>(mfRotation)));
+    auto frame = PixelBuffer::createCpu(PixelFormat::kFormatBGRA,
+        static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+    if (frame == nullptr) {
+      return thumbnail;
+    }
+    PixelBufferPlane planes[4] = {};
+    uint32_t planeCount = 0;
+    PixelBufferLockGuard lock(frame);
+    const size_t rowBytes = static_cast<size_t>(targetWidth) * 4;
+    if (!lock.lock(PixelBufferLockMode::Write, planes, &planeCount) || planeCount < 1 ||
+        planes[0].data == nullptr || planes[0].height < static_cast<int>(targetHeight) ||
+        planes[0].rowBytes <= 0 || static_cast<size_t>(planes[0].rowBytes) < rowBytes) {
+      return thumbnail;
+    }
+    for (UINT32 row = 0; row < targetHeight; ++row) {
+      std::memcpy(planes[0].data + static_cast<ptrdiff_t>(row) * planes[0].rowBytes,
+                  pixels.data() + static_cast<size_t>(row) * rowBytes, rowBytes);
+    }
+    frame->setTimeUs(positionUs);
+    frame->setRotationDegrees(static_cast<int>(mfRotation));
+    thumbnail.frame = std::move(frame);
     return thumbnail;
   }
 

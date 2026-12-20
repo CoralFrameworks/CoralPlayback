@@ -18,6 +18,7 @@
 
 #include <coral/media/Format.h>
 #include <coral/media/PixelBuffer.h>
+#include <coral/media/PixelBufferLockGuard.h>
 
 #include <utility>
 
@@ -39,30 +40,32 @@ void CpuVideoFrameSink::setInputFormat(const std::shared_ptr<MediaFormat>& forma
   mDisplayHeight = format->getHeight();
 }
 
-bool CpuVideoFrameSink::submit(std::shared_ptr<AVPixelBuffer> frame, int64_t positionUs) {
+bool CpuVideoFrameSink::submit(std::shared_ptr<PixelBuffer> frame, int64_t positionUs) {
   static_cast<void>(positionUs);
   if (mInput == nullptr || frame == nullptr) {
-    if (frame != nullptr) {
-      frame->release();
-    }
     return false;
   }
 
-  VideoFrameDesc desc;
-  if (!mConverter.convert(frame, &desc, mDisplayWidth, mDisplayHeight)) {
-    frame->release();
+  PixelBufferPlane planes[4] = {};
+  uint32_t planeCount = 0;
+  PixelBufferLockGuard lock(frame);
+  if (!lock.lock(PixelBufferLockMode::Read, planes, &planeCount)) {
     return false;
   }
+  VideoFrameDesc desc;
+  if (!mConverter.convertLocked(frame, planes, planeCount, &desc, mDisplayWidth,
+                                mDisplayHeight)) {
+    return false;
+  }
+  // The node copies/converts the planes synchronously; the guard keeps them mapped for the whole
+  // call, and dropping the last reference releases the decoder buffer when this scope ends.
   const EffectResult result = mInput->submit(desc);
-  // The node copies/converts the planes synchronously, so the decoder buffer can go back now.
-  frame->release();
   return result == EffectResult::Success;
 }
 
-void CpuVideoFrameSink::discard(std::shared_ptr<AVPixelBuffer> frame) {
-  if (frame != nullptr) {
-    frame->release();
-  }
+void CpuVideoFrameSink::discard(std::shared_ptr<PixelBuffer> frame) {
+  // A PixelBuffer returns to its producer when the last shared_ptr is dropped.
+  static_cast<void>(frame);
 }
 
 void CpuVideoFrameSink::flush() {
